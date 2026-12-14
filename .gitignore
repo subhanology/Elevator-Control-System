@@ -1,0 +1,42 @@
+
+# Build output
+build/
+cmake-build-*/
+
+# Compiled files
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.exe
+*.d
+*.gcda
+*.gcno
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+data/*.db*
+
+# xv6 generated files
+*.img
+*.sym
+*.asm
+fs.img
+xv6.img
+
+# Qt generated files
+*.pro.user
+*.pro.user.*
+moc_*
+ui_*
+
+# IDE and editor
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
