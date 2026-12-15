@@ -1,7 +1,6 @@
-
 cmake_minimum_required(VERSION 3.16)
 
-project(ElevatorControlSystem VERSION 0.2.0 LANGUAGES CXX)
+project(ElevatorControlSystem VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,9 +34,29 @@ target_link_libraries(car_controller PUBLIC
     Threads::Threads
 )
 
-# Phase 3 - Car Controller Unit Test
+# Module 2 - Jawad: Centralized Dispatcher
+add_library(centralized_dispatcher STATIC
+    module2-242686/dispatcher/RequestQueue.cpp
+    module2-242686/dispatcher/AssignmentEngine.cpp
+    module2-242686/dispatcher/Dispatcher.cpp
+)
+
+target_include_directories(centralized_dispatcher PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/module1-242731
+    ${CMAKE_CURRENT_SOURCE_DIR}/module2-242686
+)
+
+target_link_libraries(centralized_dispatcher PUBLIC
+    elevator_common
+    car_controller
+    Threads::Threads
+)
+
+# Unit tests
 enable_testing()
 
+# Phase 3 - Car Controller
 add_executable(test_phase3_car_controller
     tests/unit/test_phase3_car_controller.cpp
 )
@@ -51,4 +70,18 @@ add_test(
     COMMAND test_phase3_car_controller
 )
 
-message(STATUS "Elevator Control System - Car Controller milestone")
+# Phase 4 - Centralized Dispatcher
+add_executable(test_phase4_dispatcher
+    tests/unit/test_phase4_dispatcher.cpp
+)
+
+target_link_libraries(test_phase4_dispatcher PRIVATE
+    centralized_dispatcher
+)
+
+add_test(
+    NAME Phase4DispatcherTests
+    COMMAND test_phase4_dispatcher
+)
+
+message(STATUS "Elevator Control System - Dispatcher milestone")
