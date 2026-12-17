@@ -11,7 +11,8 @@
 using namespace elevator;
 using namespace elevator::dispatcher;
 
-static void testHallButtonValidation() {
+static void testHallButtonValidation()
+{
     RequestQueue queue;
     assert(queue.enqueue(0, Direction::UP, 1, 100) == ErrorCode::INVALID_FLOOR);
     assert(queue.enqueue(11, Direction::DOWN, 1, 100) == ErrorCode::INVALID_FLOOR);
@@ -25,7 +26,8 @@ static void testHallButtonValidation() {
     std::cout << "[PASS] testHallButtonValidation\n";
 }
 
-static void testFcfsAndPriorityWithAging() {
+static void testFcfsAndPriorityWithAging()
+{
     Dispatcher fcfs(SchedulingAlgorithm::FCFS, 500);
     uint64_t r1 = 0, r2 = 0, r3 = 0;
     assert(fcfs.submitHallRequest(2, Direction::UP, 1, &r1, 100) == ErrorCode::OK);
@@ -54,7 +56,8 @@ static void testFcfsAndPriorityWithAging() {
     std::cout << "[PASS] testFcfsAndPriorityWithAging\n";
 }
 
-static void testElevatorScoringAndEligibility() {
+static void testElevatorScoringAndEligibility()
+{
     Dispatcher dispatcher(SchedulingAlgorithm::PRIORITY, 1000);
 
     std::array<ElevatorSnapshot, 3> snaps{};
@@ -62,19 +65,19 @@ static void testElevatorScoringAndEligibility() {
     snaps[0].currentFloor = 1;
     snaps[0].available = true;
     snaps[0].occupancy = 8;
-    snaps[0].maxCapacity = 8;  // Full capacity -> ineligible
+    snaps[0].maxCapacity = 8; // Full capacity -> ineligible
 
     snaps[1].elevatorId = 'B';
     snaps[1].currentFloor = 8;
     snaps[1].available = true;
     snaps[1].occupancy = 2;
-    snaps[1].maxCapacity = 8;  // Under maintenance -> ineligible
+    snaps[1].maxCapacity = 8; // Under maintenance -> ineligible
 
     snaps[2].elevatorId = 'C';
     snaps[2].currentFloor = 6;
     snaps[2].available = true;
     snaps[2].occupancy = 1;
-    snaps[2].maxCapacity = 8;  // Eligible
+    snaps[2].maxCapacity = 8; // Eligible
 
     dispatcher.updateAllTelemetry(snaps);
     assert(dispatcher.setMaintenanceRestriction('B', true) == ErrorCode::OK);
@@ -93,10 +96,49 @@ static void testElevatorScoringAndEligibility() {
     std::cout << "[PASS] testElevatorScoringAndEligibility\n";
 }
 
-int main() {
+static void testWaitingRequestSemaphore()
+{
+    Dispatcher dispatcher(SchedulingAlgorithm::FCFS);
+
+    // Initially, no requests are waiting.
+    assert(dispatcher.waitingRequestSemaphoreValue() == 0);
+
+    // Invalid requests must not increase the semaphore count.
+    assert(dispatcher.submitHallRequest(
+               0, Direction::UP, 1) == ErrorCode::INVALID_FLOOR);
+
+    assert(dispatcher.waitingRequestSemaphoreValue() == 0);
+
+    // Two valid requests should produce two semaphore tokens.
+    assert(dispatcher.submitHallRequest(
+               2, Direction::UP, 1, nullptr, 100) == ErrorCode::OK);
+
+    assert(dispatcher.submitHallRequest(
+               8, Direction::DOWN, 1, nullptr, 200) == ErrorCode::OK);
+
+    assert(dispatcher.waitingRequestSemaphoreValue() == 2);
+
+    // Assigning one request should consume one token.
+    const auto assigned = dispatcher.dispatchNext(300);
+
+    assert(assigned.has_value());
+    assert(dispatcher.waitingRequestSemaphoreValue() == 1);
+
+    // Emergency recall clears the remaining pending request.
+    dispatcher.setEmergencyRecallActive(true);
+
+    assert(dispatcher.waitingRequestSemaphoreValue() == 0);
+
+    std::cout << "[PASS] testWaitingRequestSemaphore\n";
+}
+
+int main()
+{
     testHallButtonValidation();
     testFcfsAndPriorityWithAging();
     testElevatorScoringAndEligibility();
+    testWaitingRequestSemaphore();
+
     std::cout << "\nAll Phase 4 Dispatcher tests passed!\n";
     return 0;
 }

@@ -1,3 +1,4 @@
+
 cmake_minimum_required(VERSION 3.16)
 
 project(ElevatorControlSystem VERSION 0.3.0 LANGUAGES CXX)
@@ -39,6 +40,7 @@ add_library(centralized_dispatcher STATIC
     module2-242686/dispatcher/RequestQueue.cpp
     module2-242686/dispatcher/AssignmentEngine.cpp
     module2-242686/dispatcher/Dispatcher.cpp
+    app/synchronization/SyncPrimitives.cpp
 )
 
 target_include_directories(centralized_dispatcher PUBLIC
