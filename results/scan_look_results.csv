@@ -1,0 +1,9 @@
+algorithm,stop_count,average_wait_ms,total_travel_distance,total_movement_time_ms,completed_stops
+SCAN,2,5000.00,13,6500,2
+LOOK,2,4000.00,9,4500,2
+SCAN,4,6000.00,13,6500,4
+LOOK,4,5500.00,11,5500,4
+SCAN,6,7000.00,14,7000,6
+LOOK,6,6500.00,12,6000,6
+SCAN,8,7750.00,14,7000,8
+LOOK,8,7250.00,12,6000,8
