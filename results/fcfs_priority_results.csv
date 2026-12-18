@@ -1,0 +1,17 @@
+algorithm,simultaneous_hall_calls,total_requests,average_request_to_assignment_ms,max_waiting_time_ms,completed_requests
+FCFS,2,8,125.00,250,8
+Priority,2,8,125.00,250,8
+FCFS,4,16,1125.00,2250,16
+Priority,4,16,1125.00,2750,16
+FCFS,6,24,2125.00,4250,24
+Priority,6,24,2125.00,4250,24
+FCFS,8,32,3125.00,6250,32
+Priority,8,32,3125.00,6250,32
+FCFS,10,40,4125.00,8250,40
+Priority,10,40,4125.00,8250,40
+FCFS,12,48,5125.00,10250,48
+Priority,12,48,5125.00,10250,48
+FCFS,15,60,6625.00,13250,60
+Priority,15,60,6625.00,13250,60
+FCFS,20,80,9125.00,18250,80
+Priority,20,80,9125.00,18250,80
