@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <cstring>
 #include <type_traits>
 
@@ -31,6 +32,12 @@ namespace elevator::ipc
         SET_DISPATCH_ALGORITHM = 14,
         DISPATCHER_REQUEST_UPDATE = 15,
         DISPATCHER_STATS_UPDATE = 16,
+
+        ENERGY_MAINTENANCE_UPDATE = 17,
+        REPORT_MAINTENANCE_FAULT = 18,
+        RESOLVE_MAINTENANCE_FAULT = 19,
+        RUN_BANKER_CHECK = 20,
+        RUN_DEADLOCK_CHECK = 21,
         CABIN_DESTINATION = 22,
         BOARD_PASSENGER = 23,
         ALIGHT_PASSENGER = 24
@@ -167,6 +174,69 @@ namespace elevator::ipc
         uint64_t maxWaitingTimeMs = 0;
     };
 
+    inline constexpr std::size_t kMaxMaintenanceRecords = 8;
+
+    struct MaintenanceEnergyItem
+    {
+        char elevatorId = 'A';
+        double totalKwh = 0.0;
+        double movingKwh = 0.0;
+        double idleKwh = 0.0;
+        double doorKwh = 0.0;
+        uint64_t floorsTravelled = 0;
+        uint64_t completedTrips = 0;
+        uint64_t operatingCycles = 0;
+    };
+
+    struct MaintenanceFaultItem
+    {
+        uint64_t maintenanceId = 0;
+        char elevatorId = 'A';
+        FaultType faultType = FaultType::NONE;
+        int32_t severity = 0;
+        uint8_t resolved = 0;
+        uint8_t restrictsElevator = 0;
+        char description[96]{};
+        char technician[32]{};
+    };
+
+    struct EnergyMaintenanceUpdatePayload
+    {
+        MaintenanceEnergyItem energy[3]{};
+
+        uint32_t activeFaultCount = 0;
+        uint32_t historyCount = 0;
+        MaintenanceFaultItem records[kMaxMaintenanceRecords]{};
+
+        int32_t totalTechnicians = 3;
+        int32_t availableTechnicians = 3;
+        int32_t totalServiceBays = 3;
+        int32_t availableServiceBays = 3;
+        int32_t totalSpareParts = 2;
+        int32_t availableSpareParts = 2;
+
+        uint8_t bankerSafe = 0;
+        uint8_t bankerResultAvailable = 0;
+        uint8_t deadlockDetected = 0;
+        uint8_t deadlockResultAvailable = 0;
+
+        uint32_t deadlockedTaskCount = 0;
+        uint64_t bankerTimeNs = 0;
+        uint64_t deadlockTimeNs = 0;
+    };
+
+    struct MaintenanceFaultCommandPayload
+    {
+        char elevatorId = 'A';
+        FaultType faultType = FaultType::NONE;
+        uint64_t maintenanceId = 0;
+    };
+
+    struct MaintenanceCommandPayload
+    {
+        uint8_t reserved = 0;
+    };
+
     union IPCPayload
     {
         HallSubmitPayload hallSubmit;
@@ -182,6 +252,10 @@ namespace elevator::ipc
         SetDispatchAlgorithmPayload setDispatchAlgorithm;
         DispatcherRequestUpdatePayload dispatcherRequestUpdate;
         DispatcherStatsUpdatePayload dispatcherStatsUpdate;
+
+        EnergyMaintenanceUpdatePayload energyMaintenanceUpdate;
+        MaintenanceFaultCommandPayload maintenanceFaultCommand;
+        MaintenanceCommandPayload maintenanceCommand;
     };
 
     struct IPCEnvelope
