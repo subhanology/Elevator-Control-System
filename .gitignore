@@ -40,3 +40,14 @@ ui_*
 # OS files
 .DS_Store
 Thumbs.db
+
+# SQLite temporary files
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+
+# Runtime logs
+*.log
+# Distribution archives
+/dist/
