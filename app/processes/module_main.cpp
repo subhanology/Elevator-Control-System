@@ -102,6 +102,8 @@ namespace
         return commonArgsValid && !out.ipcDir.empty();
     }
 
+    pid_t gCarWorkerProcessGroup = -1;
+
     struct CarWorker
     {
         char id = '\0';
@@ -256,7 +258,7 @@ namespace
         return allReaped;
     }
 
-    bool spawnCarWorker(CarWorker &worker, const std::string &ipcDir)
+    bool spawnCarWorker(CarWorker &worker, const std::string &ipcDir, pid_t &workerPgid)
     {
         int commandFds[2] = {-1, -1};
         int statusFds[2] = {-1, -1};
@@ -286,6 +288,11 @@ namespace
 
         if (pid == 0)
         {
+            // Place every car worker in one dedicated process group. The first
+            // worker becomes the group leader; later workers join that PGID.
+            const pid_t targetPgid = (workerPgid > 0) ? workerPgid : 0;
+            if (::setpgid(0, targetPgid) != 0) ::_exit(126);
+
             // Child: keep only its command-read and status-write descriptors.
             const int readFd = commandFds[0];
             const int writeFd = statusFds[1];
@@ -317,6 +324,17 @@ namespace
 
             ::_exit(127);
         }
+
+        // Parent also calls setpgid to close the fork/exec race.
+        const pid_t targetPgid = (workerPgid > 0) ? workerPgid : pid;
+        if (::setpgid(pid, targetPgid) != 0 && errno != EACCES && errno != ESRCH) {
+            ::kill(pid, SIGTERM);
+            ::waitpid(pid, nullptr, 0);
+            ::close(commandFds[0]); ::close(commandFds[1]);
+            ::close(statusFds[0]); ::close(statusFds[1]);
+            return false;
+        }
+        if (workerPgid <= 0) workerPgid = pid;
 
         // Parent: keep command-write and status-read descriptors.
         ::close(commandFds[0]);
@@ -352,6 +370,12 @@ namespace
 
         while (!SignalHandler::isShutdownRequested())
         {
+            if (SignalHandler::consumeRealtimeRecall()) {
+                // Signal handler only sets a sig_atomic_t flag; mutate elevator
+                // state here in the normal worker loop, never in signal context.
+                elevator.triggerEmergencyRecall();
+            }
+
             IPCEnvelope command{};
 
             const auto result = channel.receive(command, 20);
@@ -495,17 +519,20 @@ namespace
         }
 
         std::array<CarWorker, config::kElevatorCount> workers{};
+        pid_t workerPgid = -1;
 
         for (std::size_t i = 0; i < workers.size(); ++i)
         {
             workers[i].id = config::kElevatorIds[i];
 
-            if (!spawnCarWorker(workers[i], ipcDir))
+            if (!spawnCarWorker(workers[i], ipcDir, workerPgid))
             {
                 shutdownWorkers(workers);
                 return 3;
             }
         }
+
+        gCarWorkerProcessGroup = workerPgid;
 
         // Wait until all three independent car workers report ready.
         std::size_t readyCount = 0;
@@ -674,7 +701,16 @@ namespace
 
                 if (supervisorCommand.header.type == MessageType::EMERGENCY_RECALL)
                 {
-                    broadcastToWorkers(supervisorCommand);
+                    if (supervisorCommand.payload.emergencyRecall.activate != 0) {
+                        if (gCarWorkerProcessGroup <= 0 ||
+                            ::killpg(gCarWorkerProcessGroup, SignalHandler::recallSignal()) != 0) {
+                            std::cerr << "Car Controller: killpg emergency recall failed: "
+                                      << std::strerror(errno) << "\n";
+                            broadcastToWorkers(supervisorCommand); // safe fallback
+                        }
+                    } else {
+                        broadcastToWorkers(supervisorCommand); // clear is not a signal
+                    }
                 }
                 else if (supervisorCommand.header.type == MessageType::CABIN_DESTINATION ||
                          supervisorCommand.header.type == MessageType::BOARD_PASSENGER ||
@@ -987,6 +1023,9 @@ namespace
                     endTime >= request.requestTimestampMs
                         ? endTime - request.requestTimestampMs
                         : 0;
+
+                data.requestTimestampMs = request.requestTimestampMs;
+                data.assignmentTimestampMs = request.assignmentTimestampMs;
 
                 if (!sendResult(update))
                 {
@@ -1439,22 +1478,11 @@ case MessageType::REQUEST_COMPLETED:
 
                 if (command.header.type == MessageType::EMERGENCY_RECALL)
                 {
-
+                    // Dispatcher owns request suspension/rejection only.
+                    // The Supervisor independently notifies Car Controller,
+                    // which signals the dedicated car-worker process group.
                     if (!commandPipe.send(command))
                         break;
-
-                    // Preserve forwarding to Car Controller.
-                    auto forward = makeEnvelope(
-                        MessageType::EMERGENCY_RECALL,
-                        ModuleId::DISPATCHER,
-                        ModuleId::CAR_CONTROLLER,
-                        sequence++);
-
-                    forward.payload.emergencyRecall =
-                        command.payload.emergencyRecall;
-
-                    if (!dispToCar.send(forward))
-                        std::cerr << "Dispatcher: emergency forwarding failed\n";
                 }
 
                 if (command.header.type == MessageType::SET_DISPATCH_ALGORITHM ||
@@ -1736,6 +1764,8 @@ case MessageType::REQUEST_COMPLETED:
             target.resolved = source.resolved ? 1 : 0;
             target.restrictsElevator =
                 source.restrictsElevator ? 1 : 0;
+            target.createdAtMs = source.createdAtMs;
+            target.completedAtMs = source.completedAtMs;
 
             std::strncpy(
                 target.description,

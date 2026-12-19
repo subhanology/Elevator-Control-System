@@ -423,6 +423,12 @@ namespace elevator::gui
             return;
         }
 
+        database_.logSystemEvent(
+            ModuleId::GUI, "HALL_CALL_SUBMITTED", "INFO",
+            "Hall call submitted: floor=" + std::to_string(floor) +
+                ", direction=" + toString(direction) +
+                ", priority=" + std::to_string(priority));
+
         appendLogLine(
             QString("[HALL] Floor %1 %2 Priority=%3 submitted to worker Dispatcher.")
                 .arg(floor)
@@ -469,6 +475,10 @@ namespace elevator::gui
             static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch());
         cab.completed = false;
         database_.upsertCabinRequest(cab);
+        database_.logSystemEvent(
+            ModuleId::GUI, "CABIN_DESTINATION_SUBMITTED", "INFO",
+            "Cabin destination submitted: elevator=" + std::string(1, elevatorId) +
+                ", floor=" + std::to_string(floor));
 
         appendLogLine(QString("[CABIN] Destination Floor %1 sent to Elevator %2 worker.")
                           .arg(floor)
@@ -583,7 +593,7 @@ namespace elevator::gui
             auto command = ipc::makeEnvelope(
                 ipc::MessageType::EMERGENCY_RECALL,
                 ModuleId::SUPERVISOR,
-                ModuleId::CAR_CONTROLLER);
+                ModuleId::DISPATCHER);
 
             command.payload.emergencyRecall.activate =
                 activate ? 1 : 0;
@@ -591,8 +601,26 @@ namespace elevator::gui
             command.payload.emergencyRecall.recallFloor =
                 config::kMinFloor;
 
-            supervisor_.sendCommandToModule(
-                ModuleId::CAR_CONTROLLER, command);
+            if (!supervisor_.sendCommandToModule(
+                    ModuleId::DISPATCHER, command))
+            {
+                appendLogLine("[EMERGENCY ERROR] Failed to notify Dispatcher.");
+            }
+
+            // Dispatcher pauses/rejects new passenger requests. The separate
+            // Car Controller command invokes killpg(SIGRTMIN) for all car workers.
+            auto carCommand = ipc::makeEnvelope(
+                ipc::MessageType::EMERGENCY_RECALL,
+                ModuleId::SUPERVISOR,
+                ModuleId::CAR_CONTROLLER);
+            carCommand.payload.emergencyRecall.activate = activate ? 1 : 0;
+            carCommand.payload.emergencyRecall.recallFloor = config::kMinFloor;
+
+            if (!supervisor_.sendCommandToModule(
+                    ModuleId::CAR_CONTROLLER, carCommand))
+            {
+                appendLogLine("[EMERGENCY ERROR] Failed to notify Car Controller.");
+            }
         }
         if (activate)
         {
@@ -1003,7 +1031,25 @@ namespace elevator::gui
 
     dispatcher::DispatcherStats MainWindow::currentDispatcherStats() const
     {
-        return dispatcher_.getStatistics();
+        dispatcher::DispatcherStats stats{};
+
+        stats.activeAlgorithm =
+            static_cast<SchedulingAlgorithm>(
+                workerDispatcherStats_.activeAlgorithm);
+
+        stats.totalReceived = workerDispatcherStats_.totalReceived;
+        stats.pendingCount = workerDispatcherStats_.pendingCount;
+        stats.assignedCount = workerDispatcherStats_.assignedCount;
+        stats.completedCount = workerDispatcherStats_.completedCount;
+
+        stats.averageWaitingTimeMs =
+            static_cast<double>(
+                workerDispatcherStats_.averageWaitingTimeMs);
+
+        stats.maxWaitingTimeMs =
+            workerDispatcherStats_.maxWaitingTimeMs;
+
+        return stats;
     }
 
     persistence::TableRowCounts MainWindow::currentDatabaseCounts() const
@@ -1117,6 +1163,12 @@ namespace elevator::gui
                     ++snapshot.pendingStopCount;
             }
 
+            // Persist every telemetry snapshot received from a car worker.
+            if (!database_.logElevatorTelemetry(snapshot))
+            {
+                appendLogLine("[DATABASE ERROR] Failed to persist elevator telemetry.");
+            }
+
             workerTelemetrySeen_[index] = true;
             ++workerTelemetryCount_;
         }
@@ -1151,11 +1203,24 @@ namespace elevator::gui
                 const auto &request =
                     message.payload.dispatcherRequestUpdate;
 
-                dispatcherRequests_.insert(
+dispatcherRequests_.insert(
                     static_cast<quint64>(request.requestId),
                     request);
 
-                break;
+// Persist the actual request received from the Dispatcher worker.
+HallRequest hallRequest{};
+hallRequest.requestId = request.requestId;
+hallRequest.floor = request.floor;
+hallRequest.direction = request.direction;
+hallRequest.priority = request.priority;
+hallRequest.assignedElevator = request.assignedElevator;
+hallRequest.requestTimestampMs = request.requestTimestampMs;
+hallRequest.assignmentTimestampMs = request.assignmentTimestampMs;
+hallRequest.completed = (request.status == 2);
+
+database_.upsertHallRequest(hallRequest);
+
+break;
             }
 
             case ipc::MessageType::DISPATCHER_STATS_UPDATE:
@@ -1189,6 +1254,34 @@ namespace elevator::gui
 
             workerMaintenanceSnapshot_ = message.payload.energyMaintenanceUpdate;
             workerMaintenanceSnapshotReceived_ = true;
+
+            // The Energy & Maintenance module owns the authoritative fault
+            // history. Mirror each received record into the GUI database so
+            // persistence/recovery and the dashboard use the same worker data.
+            const auto &maintenanceSnapshot = workerMaintenanceSnapshot_;
+            const uint32_t recordCount = std::min<uint32_t>(
+                maintenanceSnapshot.historyCount,
+                static_cast<uint32_t>(ipc::kMaxMaintenanceRecords));
+            for (uint32_t recordIndex = 0; recordIndex < recordCount; ++recordIndex)
+            {
+                const auto &source = maintenanceSnapshot.records[recordIndex];
+                if (source.maintenanceId == 0)
+                    continue;
+
+                energy_maintenance::MaintenanceRecord record{};
+                record.maintenanceId = source.maintenanceId;
+                record.elevatorId = source.elevatorId;
+                record.faultType = source.faultType;
+                record.severity = source.severity;
+                record.restrictsElevator = source.restrictsElevator != 0;
+                record.resolved = source.resolved != 0;
+                record.technicianAssigned = source.technician;
+                record.description = source.description;
+                record.createdAtMs = source.createdAtMs;
+                record.completedAtMs = source.completedAtMs;
+                (void)database_.upsertMaintenanceRecord(record);
+            }
+
             refreshEnergyTable();
             refreshMaintenancePanel(workerMaintenanceSnapshot_);
         }

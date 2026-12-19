@@ -158,6 +158,8 @@ namespace elevator::ipc
         uint8_t status = 0;
 
         uint64_t waitingTimeMs = 0;
+        uint64_t requestTimestampMs = 0;
+        uint64_t assignmentTimestampMs = 0;
     };
 
     struct DispatcherStatsUpdatePayload
@@ -196,6 +198,8 @@ namespace elevator::ipc
         int32_t severity = 0;
         uint8_t resolved = 0;
         uint8_t restrictsElevator = 0;
+        uint64_t createdAtMs = 0;
+        uint64_t completedAtMs = 0;
         char description[96]{};
         char technician[32]{};
     };

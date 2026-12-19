@@ -14,6 +14,8 @@ public:
     static bool consumeUsr1() noexcept;
     static bool consumeUsr2() noexcept;
     static bool consumeAlrm() noexcept;
+    static bool consumeRealtimeRecall() noexcept;
+    static int recallSignal() noexcept;
 
     static void requestShutdownProgrammatically(int signum = SIGTERM) noexcept;
     static void resetFlags() noexcept;

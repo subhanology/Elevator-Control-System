@@ -9,6 +9,7 @@ volatile sig_atomic_t gLastTerminationSignal = 0;
 volatile sig_atomic_t gUsr1Flag = 0;
 volatile sig_atomic_t gUsr2Flag = 0;
 volatile sig_atomic_t gAlrmFlag = 0;
+volatile sig_atomic_t gRealtimeRecallFlag = 0;
 
 extern "C" void elevatorPosixSignalHandler(int signum) {
     if (signum == SIGINT || signum == SIGTERM) {
@@ -20,6 +21,8 @@ extern "C" void elevatorPosixSignalHandler(int signum) {
         gUsr2Flag = 1;
     } else if (signum == SIGALRM) {
         gAlrmFlag = 1;
+    } else if (signum == SIGRTMIN) {
+        gRealtimeRecallFlag = 1;
     }
 }
 
@@ -39,6 +42,7 @@ bool SignalHandler::installHandlers() {
     if (sigaction(SIGUSR1, &sa, nullptr) != 0) return false;
     if (sigaction(SIGUSR2, &sa, nullptr) != 0) return false;
     if (sigaction(SIGALRM, &sa, nullptr) != 0) return false;
+    if (sigaction(SIGRTMIN, &sa, nullptr) != 0) return false;
 
     struct sigaction ignoreSa;
     std::memset(&ignoreSa, 0, sizeof(ignoreSa));
@@ -76,10 +80,21 @@ bool SignalHandler::consumeUsr2() noexcept {
 bool SignalHandler::consumeAlrm() noexcept {
     if (gAlrmFlag != 0) {
         gAlrmFlag = 0;
+    gRealtimeRecallFlag = 0;
         return true;
     }
     return false;
 }
+
+bool SignalHandler::consumeRealtimeRecall() noexcept {
+    if (gRealtimeRecallFlag != 0) {
+        gRealtimeRecallFlag = 0;
+        return true;
+    }
+    return false;
+}
+
+int SignalHandler::recallSignal() noexcept { return SIGRTMIN; }
 
 void SignalHandler::requestShutdownProgrammatically(int signum) noexcept {
     gShutdownRequested = 1;
@@ -92,6 +107,7 @@ void SignalHandler::resetFlags() noexcept {
     gUsr1Flag = 0;
     gUsr2Flag = 0;
     gAlrmFlag = 0;
+    gRealtimeRecallFlag = 0;
 }
 
 }  // namespace elevator::signals
