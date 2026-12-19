@@ -153,6 +153,7 @@ UPROGS=\
 	$U/_sync\
 	$U/_weighttest\
 	$U/_memtest\
+	$U/_tracetest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

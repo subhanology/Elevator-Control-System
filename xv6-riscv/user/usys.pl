@@ -45,3 +45,4 @@ entry("uptime");
 entry("sync");
 entry("setprocweight");
 entry("setmemlimit");
+entry("settrace");

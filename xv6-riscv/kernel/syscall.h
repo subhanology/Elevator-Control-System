@@ -23,3 +23,4 @@
 #define SYS_sync   22
 #define SYS_setprocweight 23
 #define SYS_setmemlimit 24
+#define SYS_settrace 25

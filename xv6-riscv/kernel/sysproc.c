@@ -153,3 +153,22 @@ sys_setmemlimit(void)
   release(&p->lock);
   return 0;
 }
+
+
+// Enable or disable syscall tracing for the calling process.
+uint64
+sys_settrace(void)
+{
+  int enabled;
+  struct proc *p = myproc();
+
+  argint(0, &enabled);
+  if (enabled != 0 && enabled != 1)
+    return -1;
+
+  acquire(&p->lock);
+  p->trace_enabled = enabled;
+  release(&p->lock);
+
+  return 0;
+}

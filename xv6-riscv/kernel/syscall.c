@@ -105,6 +105,7 @@ extern uint64 sys_close(void);
 extern uint64 sys_sync(void);
 extern uint64 sys_setprocweight(void);
 extern uint64 sys_setmemlimit(void);
+extern uint64 sys_settrace(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -134,22 +135,61 @@ static uint64 (*syscalls[])(void) = {
   [SYS_sync]    = sys_sync,
   [SYS_setprocweight] = sys_setprocweight,
   [SYS_setmemlimit] = sys_setmemlimit,
+  [SYS_settrace] = sys_settrace,
   // clang-format on
 };
+
+static char *
+syscall_name(int num)
+{
+  switch (num) {
+  case 1: return "fork";
+  case 2: return "exit";
+  case 3: return "wait";
+  case 4: return "pipe";
+  case 5: return "read";
+  case 6: return "kill";
+  case 7: return "exec";
+  case 8: return "fstat";
+  case 9: return "chdir";
+  case 10: return "dup";
+  case 11: return "getpid";
+  case 12: return "sbrk";
+  case 13: return "pause";
+  case 14: return "uptime";
+  case 15: return "open";
+  case 16: return "write";
+  case 17: return "mknod";
+  case 18: return "unlink";
+  case 19: return "link";
+  case 20: return "mkdir";
+  case 21: return "close";
+  case 22: return "sync";
+  case 23: return "setprocweight";
+  case 24: return "setmemlimit";
+  case 25: return "settrace";
+  default: return "unknown";
+  }
+}
 
 void
 syscall(void)
 {
   int num;
+  uint64 retval;
   struct proc *p = myproc();
 
   num = p->trapframe->a7;
   if (num > 0 && num < NELEM(syscalls) && syscalls[num]) {
-    // Use num to lookup the system call function for num, call it,
-    // and store its return value in p->trapframe->a0
-    p->trapframe->a0 = syscalls[num]();
+    retval = syscalls[num]();
+    p->trapframe->a0 = retval;
+
+    if (p->trace_enabled) {
+      printk("TRACE pid=%d syscall=%s number=%d return=%d\n",
+             p->pid, syscall_name(num), num, (int)retval);
+    }
   } else {
-    printk("%d %s: unknown sys call %d\n", p->pid, p->name, num);
+    printk("%d %s: unknown sys call %d\\n", p->pid, p->name, num);
     p->trapframe->a0 = -1;
   }
 }

@@ -27,6 +27,7 @@ int uptime(void);
 int sync(void);
 int setprocweight(int);
 int setmemlimit(int);
+int settrace(int);
 
 // ulib.c
 int stat(const char *, struct stat *);

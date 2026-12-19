@@ -90,6 +90,7 @@ struct proc {
   int pid;              // Process ID
   int memlimit;
   int weight;           // CPU scheduling weight (1-100)
+  int trace_enabled;
   uint64 stride_pass;   // Virtual runtime for stride scheduling
 
   // wait_lock must be held when using this:

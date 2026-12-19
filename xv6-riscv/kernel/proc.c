@@ -124,6 +124,7 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->memlimit = 0;
+  p->trace_enabled = 0;
   p->state = USED;
   p->weight = 10;
   p->stride_pass = 0;
@@ -167,6 +168,7 @@ freeproc(struct proc *p)
   p->sz = 0;
   p->pid = 0;
   p->memlimit = 0;
+  p->trace_enabled = 0;
   p->weight = 10;
   p->stride_pass = 0;
   p->name[0] = 0;
@@ -284,6 +286,7 @@ kfork(void)
   }
   np->sz = p->sz;
   np->memlimit = p->memlimit;
+  np->trace_enabled = p->trace_enabled;
 
   // A child inherits its parent's scheduling weight.
   np->weight = p->weight;
