@@ -123,6 +123,7 @@ allocproc(void)
 
 found:
   p->pid = allocpid();
+  p->memlimit = 0;
   p->state = USED;
   p->weight = 10;
   p->stride_pass = 0;
@@ -165,6 +166,7 @@ freeproc(struct proc *p)
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;
+  p->memlimit = 0;
   p->weight = 10;
   p->stride_pass = 0;
   p->name[0] = 0;
@@ -243,6 +245,9 @@ growproc(int n)
   struct proc *p = myproc();
 
   sz = p->sz;
+
+  if (n > 0 && p->memlimit > 0 && PGROUNDUP((uint64)sz + n) / PGSIZE > (uint)p->memlimit)
+    return -1;
   if (n > 0) {
     if (sz + n > TRAPFRAME) {
       return -1;
@@ -278,6 +283,7 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
+  np->memlimit = p->memlimit;
 
   // A child inherits its parent's scheduling weight.
   np->weight = p->weight;

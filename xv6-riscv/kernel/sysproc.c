@@ -129,3 +129,27 @@ sys_setprocweight(void)
 
   return 0;
 }
+
+
+// Set the maximum allowed process memory in pages.
+uint64
+sys_setmemlimit(void)
+{
+  int pages;
+  struct proc *p = myproc();
+
+  argint(0, &pages);
+
+  if (pages < 1 || pages > 1000000)
+    return -1;
+
+  acquire(&p->lock);
+  if (PGROUNDUP(p->sz) / PGSIZE > (uint)pages) {
+    release(&p->lock);
+    return -1;
+  }
+
+  p->memlimit = pages;
+  release(&p->lock);
+  return 0;
+}

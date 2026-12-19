@@ -1,0 +1,214 @@
+diff --git a/xv6-riscv/Makefile b/xv6-riscv/Makefile
+index bd3d1a5..c45924f 100644
+--- a/xv6-riscv/Makefile
++++ b/xv6-riscv/Makefile
+@@ -152,6 +152,7 @@ UPROGS=\
+ 	$U/_dorphan\
+ 	$U/_sync\
+ 	$U/_weighttest\
++	$U/_memtest\
+ 
+ fs.img: mkfs/mkfs README $(UPROGS)
+ 	mkfs/mkfs fs.img README $(UPROGS)
+diff --git a/xv6-riscv/kernel/proc.c b/xv6-riscv/kernel/proc.c
+index bffe131..07c9d97 100644
+--- a/xv6-riscv/kernel/proc.c
++++ b/xv6-riscv/kernel/proc.c
+@@ -123,6 +123,7 @@ allocproc(void)
+ 
+ found:
+   p->pid = allocpid();
++  p->memlimit = 0;
+   p->state = USED;
+   p->weight = 10;
+   p->stride_pass = 0;
+@@ -165,6 +166,7 @@ freeproc(struct proc *p)
+   p->pagetable = 0;
+   p->sz = 0;
+   p->pid = 0;
++  p->memlimit = 0;
+   p->weight = 10;
+   p->stride_pass = 0;
+   p->name[0] = 0;
+@@ -243,6 +245,9 @@ growproc(int n)
+   struct proc *p = myproc();
+ 
+   sz = p->sz;
++
++  if (n > 0 && p->memlimit > 0 && PGROUNDUP((uint64)sz + n) / PGSIZE > (uint)p->memlimit)
++    return -1;
+   if (n > 0) {
+     if (sz + n > TRAPFRAME) {
+       return -1;
+@@ -278,6 +283,7 @@ kfork(void)
+     return -1;
+   }
+   np->sz = p->sz;
++  np->memlimit = p->memlimit;
+ 
+   // A child inherits its parent's scheduling weight.
+   np->weight = p->weight;
+diff --git a/xv6-riscv/kernel/proc.h b/xv6-riscv/kernel/proc.h
+index c13b5a9..f2a9f91 100644
+--- a/xv6-riscv/kernel/proc.h
++++ b/xv6-riscv/kernel/proc.h
+@@ -88,6 +88,7 @@ struct proc {
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
+   int pid;              // Process ID
++  int memlimit;
+   int weight;           // CPU scheduling weight (1-100)
+   uint64 stride_pass;   // Virtual runtime for stride scheduling
+ 
+diff --git a/xv6-riscv/kernel/syscall.c b/xv6-riscv/kernel/syscall.c
+index 504562b..b199bbf 100644
+--- a/xv6-riscv/kernel/syscall.c
++++ b/xv6-riscv/kernel/syscall.c
+@@ -104,6 +104,7 @@ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
+ extern uint64 sys_setprocweight(void);
++extern uint64 sys_setmemlimit(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -132,6 +133,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_close]   = sys_close,
+   [SYS_sync]    = sys_sync,
+   [SYS_setprocweight] = sys_setprocweight,
++  [SYS_setmemlimit] = sys_setmemlimit,
+   // clang-format on
+ };
+ 
+diff --git a/xv6-riscv/kernel/syscall.h b/xv6-riscv/kernel/syscall.h
+index 2902821..83de8c7 100644
+--- a/xv6-riscv/kernel/syscall.h
++++ b/xv6-riscv/kernel/syscall.h
+@@ -22,3 +22,4 @@
+ #define SYS_close  21
+ #define SYS_sync   22
+ #define SYS_setprocweight 23
++#define SYS_setmemlimit 24
+diff --git a/xv6-riscv/kernel/sysproc.c b/xv6-riscv/kernel/sysproc.c
+index 70ec398..5ea9fa4 100644
+--- a/xv6-riscv/kernel/sysproc.c
++++ b/xv6-riscv/kernel/sysproc.c
+@@ -129,3 +129,27 @@ sys_setprocweight(void)
+ 
+   return 0;
+ }
++
++
++// Set the maximum allowed process memory in pages.
++uint64
++sys_setmemlimit(void)
++{
++  int pages;
++  struct proc *p = myproc();
++
++  argint(0, &pages);
++
++  if (pages < 1 || pages > 1000000)
++    return -1;
++
++  acquire(&p->lock);
++  if (PGROUNDUP(p->sz) / PGSIZE > (uint)pages) {
++    release(&p->lock);
++    return -1;
++  }
++
++  p->memlimit = pages;
++  release(&p->lock);
++  return 0;
++}
+diff --git a/xv6-riscv/user/user.h b/xv6-riscv/user/user.h
+index ead4325..543774b 100644
+--- a/xv6-riscv/user/user.h
++++ b/xv6-riscv/user/user.h
+@@ -26,6 +26,7 @@ int pause(int);
+ int uptime(void);
+ int sync(void);
+ int setprocweight(int);
++int setmemlimit(int);
+ 
+ // ulib.c
+ int stat(const char *, struct stat *);
+diff --git a/xv6-riscv/user/usys.pl b/xv6-riscv/user/usys.pl
+index 572dbf4..53fa208 100644
+--- a/xv6-riscv/user/usys.pl
++++ b/xv6-riscv/user/usys.pl
+@@ -44,3 +44,4 @@ entry("pause");
+ entry("uptime");
+ entry("sync");
+ entry("setprocweight");
++entry("setmemlimit");
+diff --git a/xv6-riscv/user/memtest.c b/xv6-riscv/user/memtest.c
+new file mode 100755
+index 0000000..bc430e2
+--- /dev/null
++++ b/xv6-riscv/user/memtest.c
+@@ -0,0 +1,64 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++#define PAGE_SIZE 4096
++
++int
++main(void)
++{
++  uint64 current_size = (uint64)sbrk(0);
++  int current_pages = (current_size + PAGE_SIZE - 1) / PAGE_SIZE;
++  int limit = current_pages + 1;
++
++  printf("setmemlimit syscall test\n");
++
++  if (setmemlimit(0) != -1 || setmemlimit(-1) != -1) {
++    printf("FAIL: invalid limit validation\n");
++    exit(1);
++  }
++  printf("PASS: invalid limit validation\n");
++
++  if (setmemlimit(limit) != 0) {
++    printf("FAIL: could not set memory limit\n");
++    exit(1);
++  }
++  printf("PASS: memory limit set\n");
++
++  if (sbrk(PAGE_SIZE) == (char*)-1) {
++    printf("FAIL: allocation within limit\n");
++    exit(1);
++  }
++  printf("PASS: allocation within limit\n");
++
++  if (sbrk(PAGE_SIZE) != (char*)-1) {
++    printf("FAIL: memory limit was not enforced\n");
++    exit(1);
++  }
++  printf("PASS: memory limit enforced\n");
++
++  int pid = fork();
++  if (pid < 0) {
++    printf("FAIL: fork\n");
++    exit(1);
++  }
++
++  if (pid == 0) {
++    if (sbrk(PAGE_SIZE) == (char*)-1) {
++      printf("PASS: child inherited memory limit\n");
++      exit(0);
++    }
++    printf("FAIL: child did not inherit memory limit\n");
++    exit(1);
++  }
++
++  int status = -1;
++  wait(&status);
++  if (status != 0) {
++    printf("FAIL: child test\n");
++    exit(1);
++  }
++
++  printf("ALL MEMTEST CHECKS PASSED\n");
++  exit(0);
++}
