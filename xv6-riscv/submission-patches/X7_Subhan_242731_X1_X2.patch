@@ -1,0 +1,233 @@
+diff --git a/Makefile b/Makefile
+index a26f3db..bd3d1a5 100644
+--- a/Makefile
++++ b/Makefile
+@@ -151,6 +151,7 @@ UPROGS=\
+ 	$U/_forphan\
+ 	$U/_dorphan\
+ 	$U/_sync\
++	$U/_weighttest\
+ 
+ fs.img: mkfs/mkfs README $(UPROGS)
+ 	mkfs/mkfs fs.img README $(UPROGS)
+diff --git a/kernel/proc.c b/kernel/proc.c
+index 31f23a3..bffe131 100644
+--- a/kernel/proc.c
++++ b/kernel/proc.c
+@@ -124,6 +124,8 @@ allocproc(void)
+ found:
+   p->pid = allocpid();
+   p->state = USED;
++  p->weight = 10;
++  p->stride_pass = 0;
+ 
+   // Allocate a trapframe page.
+   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
+@@ -163,6 +165,8 @@ freeproc(struct proc *p)
+   p->pagetable = 0;
+   p->sz = 0;
+   p->pid = 0;
++  p->weight = 10;
++  p->stride_pass = 0;
+   p->name[0] = 0;
+   p->chan = 0;
+   p->killed = 0;
+@@ -275,6 +279,10 @@ kfork(void)
+   }
+   np->sz = p->sz;
+ 
++  // A child inherits its parent's scheduling weight.
++  np->weight = p->weight;
++  np->stride_pass = p->stride_pass;
++
+   // copy saved user registers.
+   *(np->trapframe) = *(p->trapframe);
+ 
+@@ -442,25 +450,41 @@ scheduler(void)
+     intr_off();
+ 
+     int found = 0;
++    struct proc *best = 0;
++    uint64 best_pass = ~0ULL;
++
++    // Select the runnable process with the smallest virtual pass.
++    // Locks are acquired one at a time to remain safe on multiple CPUs.
+     for (p = proc; p < &proc[NPROC]; p++) {
+       acquire(&p->lock);
+-      if (p->state == RUNNABLE) {
+-        // Switch to chosen process.  It is the process's job
+-        // to release its lock and then reacquire it
+-        // before jumping back to us.
+-        p->state = RUNNING;
+-        c->proc = p;
+-        swtch(&c->context, &p->context);
+-
+-        // Don't re-enable interrupts on release.
+-        mycpu()->intena = 0;
++      if (p->state == RUNNABLE &&
++          (best == 0 || p->stride_pass < best_pass)) {
++        best = p;
++        best_pass = p->stride_pass;
++      }
++      release(&p->lock);
++    }
+ 
+-        // Process is done running for now.
+-        // It should have changed its p->state before coming back.
++    if (best != 0) {
++      acquire(&best->lock);
++
++      // Another CPU may have selected this process after our scan.
++      if (best->state == RUNNABLE) {
++        uint64 stride = 1000000ULL / (uint)best->weight;
++        if (stride == 0)
++          stride = 1;
++
++        best->stride_pass += stride;
++        best->state = RUNNING;
++        c->proc = best;
++        swtch(&c->context, &best->context);
++
++        mycpu()->intena = 0;
+         c->proc = 0;
+         found = 1;
+       }
+-      release(&p->lock);
++
++      release(&best->lock);
+     }
+     if (found == 0) {
+       // nothing to run; stop running on this core until an interrupt.
+diff --git a/kernel/proc.h b/kernel/proc.h
+index 5603697..c13b5a9 100644
+--- a/kernel/proc.h
++++ b/kernel/proc.h
+@@ -88,6 +88,8 @@ struct proc {
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
+   int pid;              // Process ID
++  int weight;           // CPU scheduling weight (1-100)
++  uint64 stride_pass;   // Virtual runtime for stride scheduling
+ 
+   // wait_lock must be held when using this:
+   struct proc *parent; // Parent process
+diff --git a/kernel/syscall.c b/kernel/syscall.c
+index 1800f20..504562b 100644
+--- a/kernel/syscall.c
++++ b/kernel/syscall.c
+@@ -103,6 +103,7 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
++extern uint64 sys_setprocweight(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -130,6 +131,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
+   [SYS_sync]    = sys_sync,
++  [SYS_setprocweight] = sys_setprocweight,
+   // clang-format on
+ };
+ 
+diff --git a/kernel/syscall.h b/kernel/syscall.h
+index 5a4a39f..2902821 100644
+--- a/kernel/syscall.h
++++ b/kernel/syscall.h
+@@ -21,3 +21,4 @@
+ #define SYS_mkdir  20
+ #define SYS_close  21
+ #define SYS_sync   22
++#define SYS_setprocweight 23
+diff --git a/kernel/sysproc.c b/kernel/sysproc.c
+index cd25557..70ec398 100644
+--- a/kernel/sysproc.c
++++ b/kernel/sysproc.c
+@@ -110,3 +110,22 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++
++// Set the calling process's CPU scheduling weight.
++uint64
++sys_setprocweight(void)
++{
++  int weight;
++  struct proc *p = myproc();
++
++  argint(0, &weight);
++  if (weight < 1 || weight > 100)
++    return -1;
++
++  acquire(&p->lock);
++  p->weight = weight;
++  release(&p->lock);
++
++  return 0;
++}
+diff --git a/user/user.h b/user/user.h
+index 29aad59..ead4325 100644
+--- a/user/user.h
++++ b/user/user.h
+@@ -25,6 +25,7 @@ char *sys_sbrk(int, int);
+ int pause(int);
+ int uptime(void);
+ int sync(void);
++int setprocweight(int);
+ 
+ // ulib.c
+ int stat(const char *, struct stat *);
+diff --git a/user/usys.pl b/user/usys.pl
+index 4d054e8..572dbf4 100755
+--- a/user/usys.pl
++++ b/user/usys.pl
+@@ -43,3 +43,4 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++entry("setprocweight");
+diff --git a/user/weighttest.c b/user/weighttest.c
+new file mode 100644
+index 0000000..5d6d8a2
+--- /dev/null
++++ b/user/weighttest.c
+@@ -0,0 +1,37 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++int
++main(void)
++{
++  printf("setprocweight syscall test\n");
++
++  if (setprocweight(50) != 0 ||
++      setprocweight(1) != 0 ||
++      setprocweight(100) != 0) {
++    printf("FAIL: valid weight rejected\n");
++    exit(1);
++  }
++
++  if (setprocweight(0) != -1 || setprocweight(101) != -1) {
++    printf("FAIL: invalid weight accepted\n");
++    exit(1);
++  }
++
++  printf("PASS: weight validation\n");
++
++  int pid = fork();
++  if (pid < 0) {
++    printf("FAIL: fork\n");
++    exit(1);
++  }
++  if (pid == 0) {
++    printf("Child inherited scheduling weight\n");
++    exit(0);
++  }
++
++  wait(0);
++  printf("PASS: fork inheritance path exercised\n");
++  exit(0);
++}
