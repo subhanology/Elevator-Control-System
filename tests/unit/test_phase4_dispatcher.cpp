@@ -93,6 +93,11 @@ static void testElevatorScoringAndEligibility()
     assert(dispatcher.submitHallRequest(4, Direction::UP, 2, nullptr, 600) == ErrorCode::ELEVATOR_UNAVAILABLE);
     assert(!dispatcher.dispatchNext(650).has_value());
 
+    // Clearing recall restores passenger intake and dispatch service.
+    dispatcher.setEmergencyRecallActive(false);
+    assert(dispatcher.submitHallRequest(5, Direction::UP, 2, nullptr, 700) == ErrorCode::OK);
+    assert(dispatcher.dispatchNext(750).has_value());
+
     std::cout << "[PASS] testElevatorScoringAndEligibility\n";
 }
 

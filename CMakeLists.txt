@@ -1,12 +1,10 @@
 
 cmake_minimum_required(VERSION 3.16)
-
 project(ElevatorControlSystem VERSION 0.11.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -19,13 +17,12 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
 # Core library
 add_library(elevator_core STATIC
-
     # Member 1 - Subhan: Car Controller
     module1-242731/car_controller/Elevator.cpp
     module1-242731/car_controller/StopScheduler.cpp
     module1-242731/car_controller/CarController.cpp
 
-    # Member 2 - Jawad: Centralized Dispatcher
+    # Member 2 - Jawad: Dispatcher
     module2-242686/dispatcher/RequestQueue.cpp
     module2-242686/dispatcher/AssignmentEngine.cpp
     module2-242686/dispatcher/Dispatcher.cpp
@@ -44,14 +41,8 @@ add_library(elevator_core STATIC
     app/synchronization/SyncPrimitives.cpp
     app/threads/ManagedPthread.cpp
     app/persistence/DatabaseManager.cpp
-
-    # GUI
     app/gui/ElevatorShaftWidget.cpp
     app/gui/MainWindow.cpp
-
-    # Explicit Qt headers for AUTOMOC
-    app/gui/ElevatorShaftWidget.h
-    app/gui/MainWindow.h
 )
 
 target_include_directories(elevator_core PUBLIC
@@ -82,50 +73,91 @@ add_executable(elevator_sim
 )
 
 target_link_libraries(elevator_sim PRIVATE elevator_core)
-
 add_dependencies(elevator_sim elevator_module_proc)
-
-# SCAN vs LOOK experiment
+# SCAN vs LOOK performance experiment
 add_executable(scan_look_experiment
     experiments/scan_look_experiment.cpp
 )
+
 target_link_libraries(scan_look_experiment PRIVATE elevator_core)
 
-# FCFS vs Priority experiment
+# FCFS vs Priority scheduling performance experiment
 add_executable(fcfs_priority_experiment
     experiments/fcfs_priority_experiment.cpp
 )
+
 target_link_libraries(fcfs_priority_experiment PRIVATE elevator_core)
 
 # Ahmad - concurrent maintenance resource experiment
 add_executable(ahmad_resource_experiment
     experiments/ahmad_resource_experiment.cpp
 )
+
 target_link_libraries(ahmad_resource_experiment PRIVATE elevator_core)
+
+# Emergency Recall completion-time experiment (1, 2, and 3 active cars)
+add_executable(emergency_recall_experiment
+    experiments/emergency_recall_experiment.cpp
+)
+target_link_libraries(emergency_recall_experiment PRIVATE elevator_core)
+
 
 # Testing
 enable_testing()
 
-# Phase 3 - Car Controller
+add_executable(test_phase2_core
+    tests/unit/test_phase2_core.cpp
+)
+target_link_libraries(test_phase2_core PRIVATE elevator_core)
+add_test(NAME Phase2CoreTests COMMAND test_phase2_core)
+
 add_executable(test_phase3_car_controller
     tests/unit/test_phase3_car_controller.cpp
 )
 target_link_libraries(test_phase3_car_controller PRIVATE elevator_core)
+add_test(NAME Phase3CarControllerTests COMMAND test_phase3_car_controller)
 
-add_test(
-    NAME Phase3CarControllerTests
-    COMMAND test_phase3_car_controller
-)
-
-# Phase 4 - Centralized Dispatcher
 add_executable(test_phase4_dispatcher
     tests/unit/test_phase4_dispatcher.cpp
 )
 target_link_libraries(test_phase4_dispatcher PRIVATE elevator_core)
+add_test(NAME Phase4DispatcherTests COMMAND test_phase4_dispatcher)
 
-add_test(
-    NAME Phase4DispatcherTests
-    COMMAND test_phase4_dispatcher
+add_executable(test_phase5_energy_maintenance
+    tests/unit/test_phase5_energy_maintenance.cpp
 )
+target_link_libraries(test_phase5_energy_maintenance PRIVATE elevator_core)
+add_test(NAME Phase5EnergyMaintenanceTests COMMAND test_phase5_energy_maintenance)
 
-message(STATUS "Elevator Control System - Full Application Configuration")
+add_executable(test_phase6_ipc_processes
+    tests/integration/test_phase6_ipc_processes.cpp
+)
+target_link_libraries(test_phase6_ipc_processes PRIVATE elevator_core)
+add_dependencies(test_phase6_ipc_processes elevator_module_proc)
+add_test(NAME Phase6IpcProcessesTests COMMAND test_phase6_ipc_processes)
+
+add_executable(test_phase7_concurrency_stress
+    tests/stress/test_phase7_concurrency_stress.cpp
+)
+target_link_libraries(test_phase7_concurrency_stress PRIVATE elevator_core)
+add_test(NAME Phase7ConcurrencyStressTests COMMAND test_phase7_concurrency_stress)
+
+add_executable(test_phase8_persistence
+    tests/integration/test_phase8_persistence.cpp
+)
+target_link_libraries(test_phase8_persistence PRIVATE elevator_core)
+add_test(NAME Phase8PersistenceTests COMMAND test_phase8_persistence)
+
+add_executable(test_phase9_gui
+    tests/integration/test_phase9_gui.cpp
+)
+target_link_libraries(test_phase9_gui PRIVATE elevator_core)
+add_test(NAME Phase9GuiIntegrationTests COMMAND test_phase9_gui)
+
+
+add_executable(test_phase11_end_to_end_scenarios
+    tests/e2e/test_phase11_end_to_end_scenarios.cpp
+)
+target_link_libraries(test_phase11_end_to_end_scenarios PRIVATE elevator_core)
+add_dependencies(test_phase11_end_to_end_scenarios elevator_module_proc)
+add_test(NAME Phase11EndToEndScenariosTests COMMAND test_phase11_end_to_end_scenarios)

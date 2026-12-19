@@ -249,7 +249,7 @@ namespace elevator::gui
                                                     "Load",
                                                     "Distance / Trips",
                                                     "Assigned Stops",
-                                                    "Emergency"});
+                                                    "Recall Progress"});
         telemetryTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         telemetryTable_->verticalHeader()->setVisible(false);
         telemetryTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -406,6 +406,11 @@ namespace elevator::gui
         Direction direction,
         int priority)
     {
+        if (dispatcher_.isEmergencyRecallActive())
+        {
+            appendLogLine("[HALL REJECTED] Emergency Recall is active; normal passenger service is suspended.");
+            return;
+        }
         if (!workerModulesReady_)
         {
             appendLogLine(
@@ -448,6 +453,12 @@ namespace elevator::gui
 
     void MainWindow::triggerCabinDestination(char elevatorId, int floor)
     {
+        if (dispatcher_.isEmergencyRecallActive())
+        {
+            appendLogLine(QString("[CABIN REJECTED] Emergency Recall is active; Elevator %1 cannot accept new destinations.")
+                              .arg(QChar(elevatorId)));
+            return;
+        }
         if (!workerModulesReady_)
         {
             appendLogLine("[CABIN ERROR] Car Controller worker is not connected.");
@@ -811,10 +822,19 @@ namespace elevator::gui
                 new QTableWidgetItem(
                     stops.isEmpty() ? "-" : stops.join(", ")));
 
-            telemetryTable_->setItem(
-                r, 8,
-                new QTableWidgetItem(
-                    s.emergencyRecallActive ? "ACTIVE" : "NORMAL"));
+            QString recallProgress = "NORMAL";
+            if (s.emergencyRecallActive)
+            {
+                if (s.state == ElevatorOperationalState::OUT_OF_SERVICE)
+                    recallProgress = "FAILED";
+                else if (s.currentFloor == config::kMinFloor &&
+                         s.doorStatus == DoorStatus::CLOSED &&
+                         s.currentDirection == Direction::NONE)
+                    recallProgress = "COMPLETED";
+                else
+                    recallProgress = QString("RECALLING → F%1").arg(config::kMinFloor);
+            }
+            telemetryTable_->setItem(r, 8, new QTableWidgetItem(recallProgress));
         }
     }
 

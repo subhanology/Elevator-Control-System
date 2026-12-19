@@ -827,6 +827,9 @@ namespace
                         energyEvent.payload.energyEvent.activityState = data.state;
                         energyEvent.payload.energyEvent.durationMs = 100;
                         energyEvent.payload.energyEvent.floorsMoved = floorsMoved;
+                        energyEvent.payload.energyEvent.currentFloor = data.currentFloor;
+                        energyEvent.payload.energyEvent.emergencyRecallActive =
+                            data.emergencyRecallActive;
 
                         carToEnergy.send(energyEvent);
                     }
@@ -1826,6 +1829,20 @@ case MessageType::REQUEST_COMPLETED:
         std::atomic<uint64_t> auditCycles{0};
         std::atomic<uint64_t> latestEnergyMilliKwh{0};
 
+        struct RecallWatch {
+            bool active = false;
+            bool failureReported = false;
+            int currentFloor = config::kMinFloor;
+            std::chrono::steady_clock::time_point lastProgress =
+                std::chrono::steady_clock::now();
+        };
+        std::array<RecallWatch, config::kElevatorCount> recallWatches{};
+        auto recallIndex = [](char id) -> int {
+            for (std::size_t i = 0; i < config::kElevatorIds.size(); ++i)
+                if (config::kElevatorIds[i] == id) return static_cast<int>(i);
+            return -1;
+        };
+
         // Semaphore: each energy sample signals the maintenance thread.
         PosixSemaphore energySampleReady{0};
 
@@ -1985,6 +2002,19 @@ case MessageType::REQUEST_COMPLETED:
             (void)energyToCar.send(alert);
         };
 
+        auto reportRecallFailure = [&](char elevatorId) {
+            const uint64_t id = maintenance.reportFault(
+                elevatorId, FaultType::MOTOR_MALFUNCTION,
+                "Emergency Recall stalled: elevator made no progress toward Floor 1",
+                "EmergencyRecallMonitor");
+            if (id != 0) {
+                publishFaultAlert(elevatorId, FaultType::MOTOR_MALFUNCTION);
+                publishMaintenanceSnapshot();
+                std::cerr << "[EMERGENCY RECALL] Elevator " << elevatorId
+                          << " flagged: unable to complete recall" << std::endl;
+            }
+        };
+
         publishMaintenanceSnapshot();
         auto nextSnapshotAt = std::chrono::steady_clock::now() +
                               std::chrono::milliseconds(250);
@@ -2073,15 +2103,44 @@ case MessageType::REQUEST_COMPLETED:
             {
                 if (energyEvt.header.type == MessageType::ENERGY_EVENT)
                 {
-                    energyMonitor.recordActivity(energyEvt.payload.energyEvent.elevatorId,
-                                                 energyEvt.payload.energyEvent.activityState,
-                                                 energyEvt.payload.energyEvent.durationMs,
-                                                 energyEvt.payload.energyEvent.floorsMoved,
+                    const auto &event = energyEvt.payload.energyEvent;
+                    energyMonitor.recordActivity(event.elevatorId,
+                                                 event.activityState,
+                                                 event.durationMs,
+                                                 event.floorsMoved,
                                                  0);
+                    const int index = recallIndex(event.elevatorId);
+                    if (index >= 0) {
+                        auto &watch = recallWatches[static_cast<std::size_t>(index)];
+                        if (event.emergencyRecallActive != 0) {
+                            if (!watch.active) {
+                                watch.active = true;
+                                watch.failureReported = false;
+                                watch.lastProgress = std::chrono::steady_clock::now();
+                            }
+                            if (event.floorsMoved > 0)
+                                watch.lastProgress = std::chrono::steady_clock::now();
+                            watch.currentFloor = event.currentFloor;
+                            if (watch.currentFloor <= config::kMinFloor)
+                                watch.active = false;
+                        } else {
+                            watch.active = false;
+                            watch.failureReported = false;
+                        }
+                    }
                 }
             }
 
             const auto now = std::chrono::steady_clock::now();
+            for (std::size_t i = 0; i < recallWatches.size(); ++i) {
+                auto &watch = recallWatches[i];
+                if (watch.active && !watch.failureReported &&
+                    watch.currentFloor > config::kMinFloor &&
+                    now - watch.lastProgress > std::chrono::seconds(3)) {
+                    watch.failureReported = true;
+                    reportRecallFailure(config::kElevatorIds[i]);
+                }
+            }
             if (now >= nextSnapshotAt)
             {
                 publishMaintenanceSnapshot();

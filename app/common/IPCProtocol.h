@@ -110,6 +110,8 @@ namespace elevator::ipc
         ElevatorOperationalState activityState = ElevatorOperationalState::IDLE;
         uint32_t durationMs = 0;
         uint32_t floorsMoved = 0;
+        int32_t currentFloor = 1;
+        uint8_t emergencyRecallActive = 0;
     };
 
     struct EmergencyRecallPayload
