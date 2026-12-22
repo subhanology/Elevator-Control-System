@@ -1,4 +1,3 @@
-#include "processes/CarRuntime.h"
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -13,7 +12,9 @@
 #include "common/Types.h"
 #include "ipc/NamedFifo.h"
 #include "ipc/PipeChannel.h"
-#include "signals/SignalHandler.h"
+#include "signals/CarSignals.h"
+#include "processes/CarRuntime.h"
+#include "threads/CarWorkerThreads.h"
 #include "synchronization/SyncPrimitives.h"
 #include "threads/ManagedPthread.h"
 
@@ -34,17 +35,9 @@
 
 #include "car_controller/Elevator.h"
 
-namespace elevator::car_controller
-{
 
-    using namespace elevator;
-    using namespace elevator::ipc;
-    using elevator::signals::SignalHandler;
-    using elevator::sync::PosixLockGuard;
-    using elevator::sync::PosixMutex;
-    using elevator::sync::PosixSemaphore;
-    using elevator::threads::ManagedPthread;
-
+namespace elevator::car_controller {
+using namespace elevator::ipc;
     pid_t gCarWorkerProcessGroup = -1;
 
     struct CarWorker
@@ -56,6 +49,7 @@ namespace elevator::car_controller
         bool ready = false;
         bool running = false;
         ElevatorSnapshot previous{};
+        std::chrono::steady_clock::time_point lastTelemetry{};
     };
 
     enum class WorkerWaitResult
@@ -293,7 +287,10 @@ namespace elevator::car_controller
 
     int runCarWorkerProcess(PipeChannel &channel, char elevatorId)
     {
-        car_controller::Elevator elevator(elevatorId);
+        if (!CarSignals::install()) return 1;
+        Elevator elevator(elevatorId);
+        CarWorkerThreads threads(elevator);
+        if (!threads.start()) return 2;
 
         uint64_t sequence = 1;
         auto ready = makeEnvelope(
@@ -311,14 +308,15 @@ namespace elevator::car_controller
             return 2;
         }
 
-        while (!SignalHandler::isShutdownRequested())
+        while (!CarSignals::isShutdownRequested())
         {
-            if (SignalHandler::consumeRealtimeRecall()) {
+            if (CarSignals::consumeRealtimeRecall()) {
                 // Signal handler only sets a sig_atomic_t flag; mutate elevator
                 // state here in the normal worker loop, never in signal context.
-                elevator.triggerEmergencyRecall();
+                threads.modify([](Elevator& elevator){ elevator.triggerEmergencyRecall(); });
             }
 
+            if (CarSignals::consumeUsr1()) threads.modify([](Elevator& e){ e.setEmergencyStop(true); });
             IPCEnvelope command{};
 
             const auto result = channel.receive(command, 20);
@@ -330,12 +328,17 @@ namespace elevator::car_controller
 
             if (result == ChannelPollStatus::MESSAGE_READY)
             {
+                if (command.header.type == MessageType::SHUTDOWN_COMMAND) break;
+                ErrorCode outcome = ErrorCode::OK;
+                bool reportOutcome = false;
+                threads.modify([&](Elevator& elevator) {
                 switch (command.header.type)
                 {
                 case MessageType::HALL_REQUEST_ASSIGN:
                     if (command.payload.hallAssign.elevatorId == elevatorId)
                     {
-                        elevator.assignHallPickup(
+                        reportOutcome = true;
+                        outcome = elevator.assignHallPickup(
                             command.payload.hallAssign.requestId,
                             command.payload.hallAssign.pickupFloor,
                             command.payload.hallAssign.requestedDirection);
@@ -345,21 +348,24 @@ namespace elevator::car_controller
                 case MessageType::CABIN_DESTINATION:
                     if (command.payload.carControl.elevatorId == elevatorId)
                     {
-                        elevator.addCabinRequest(command.payload.carControl.floor);
+                        reportOutcome = true;
+                        outcome = elevator.addCabinRequest(command.payload.carControl.floor);
                     }
                     break;
 
                 case MessageType::BOARD_PASSENGER:
                     if (command.payload.carControl.elevatorId == elevatorId)
                     {
-                        elevator.boardPassengers(command.payload.carControl.passengerCount);
+                        reportOutcome = true;
+                        outcome = elevator.boardPassengers(command.payload.carControl.passengerCount);
                     }
                     break;
 
                 case MessageType::ALIGHT_PASSENGER:
                     if (command.payload.carControl.elevatorId == elevatorId)
                     {
-                        elevator.alightPassengers(command.payload.carControl.passengerCount);
+                        reportOutcome = true;
+                        outcome = elevator.alightPassengers(command.payload.carControl.passengerCount);
                     }
                     break;
 
@@ -382,18 +388,31 @@ namespace elevator::car_controller
                     }
                     break;
 
-                case MessageType::SHUTDOWN_COMMAND:
-                    return 0;
+                case MessageType::SET_CAR_ALGORITHM:
+                    if (command.payload.setDispatchAlgorithm.algorithm <= static_cast<uint8_t>(SchedulingAlgorithm::LOOK))
+                        elevator.setSchedulingAlgorithm(static_cast<SchedulingAlgorithm>(command.payload.setDispatchAlgorithm.algorithm));
+                    break;
+                case MessageType::CAR_EMERGENCY_STOP:
+                    elevator.setEmergencyStop(command.payload.emergencyRecall.activate != 0);
+                    break;
 
                 default:
                     break;
                 }
+                });
+                if (reportOutcome) {
+                    auto response = makeEnvelope(MessageType::CAR_COMMAND_RESULT,
+                        ModuleId::CAR_CONTROLLER, ModuleId::CAR_CONTROLLER, sequence++);
+                    response.payload.carCommandResult.elevatorId = elevatorId;
+                    response.payload.carCommandResult.command = command.header.type;
+                    response.payload.carCommandResult.result = outcome;
+                    if (command.header.type == MessageType::HALL_REQUEST_ASSIGN)
+                        response.payload.carCommandResult.requestId = command.payload.hallAssign.requestId;
+                    channel.send(response);
+                }
             }
 
-            // Each child owns and updates exactly one elevator.
-            elevator.tick();
-
-            const auto snapshot = elevator.getSnapshot();
+            const auto snapshot = threads.snapshot();
 
             auto telemetry = makeEnvelope(
                 MessageType::ELEVATOR_TELEMETRY,
@@ -433,14 +452,15 @@ namespace elevator::car_controller
 
             telemetry.payload.telemetry.emergencyRecallActive =
                 snapshot.emergencyRecallActive ? 1 : 0;
+            telemetry.payload.telemetry.activeCarAlgorithm = static_cast<uint8_t>(snapshot.activeAlgorithm);
+            telemetry.payload.telemetry.workerPid = ::getpid();
+            telemetry.payload.telemetry.movementStack = threads.movementStack();
+            telemetry.payload.telemetry.doorStack = threads.doorStack();
 
-            if (!channel.send(telemetry))
-            {
-                break;
-            }
+            channel.send(telemetry); // periodic snapshot can be retried on next iteration
 
             std::this_thread::sleep_for(std::chrono::milliseconds(
-                snapshot.doorStatus == DoorStatus::CLOSED ? 100 : 100));
+                100));
         }
 
         return 0;
@@ -448,6 +468,7 @@ namespace elevator::car_controller
 
     int runCarControllerProcess(PipeChannel &pipeChan, const std::string &ipcDir)
     {
+        if (!CarSignals::install()) return 1;
         NamedFifo dispToCar(ipcDir + "/disp_to_car.fifo");
         NamedFifo energyToCar(ipcDir + "/energy_to_car.fifo");
         NamedFifo carToDisp(ipcDir + "/car_to_disp.fifo");
@@ -467,6 +488,7 @@ namespace elevator::car_controller
         for (std::size_t i = 0; i < workers.size(); ++i)
         {
             workers[i].id = config::kElevatorIds[i];
+            workers[i].previous.elevatorId = workers[i].id;
 
             if (!spawnCarWorker(workers[i], ipcDir, workerPgid))
             {
@@ -570,10 +592,21 @@ namespace elevator::car_controller
         {
             for (auto &worker : workers)
             {
-                if (worker.id == elevatorId && worker.running)
-                {
-                    return worker.commandPipe.send(message);
-                }
+                if (worker.id == elevatorId && worker.running && worker.commandPipe.send(message))
+                    return true;
+            }
+            auto failure = makeEnvelope(MessageType::CAR_COMMAND_RESULT,
+                ModuleId::CAR_CONTROLLER, ModuleId::SUPERVISOR, sequence++);
+            failure.payload.carCommandResult.elevatorId = elevatorId;
+            failure.payload.carCommandResult.command = message.header.type;
+            failure.payload.carCommandResult.result = ErrorCode::IPC_ERROR;
+            if (message.header.type == MessageType::HALL_REQUEST_ASSIGN) {
+                failure.payload.carCommandResult.requestId = message.payload.hallAssign.requestId;
+                pipeChan.send(failure);
+                failure.header.receiver = ModuleId::DISPATCHER;
+                carToDisp.send(failure);
+            } else {
+                pipeChan.send(failure);
             }
             return false;
         };
@@ -589,41 +622,48 @@ namespace elevator::car_controller
             }
         };
 
-        while (!SignalHandler::isShutdownRequested())
+        while (!CarSignals::isShutdownRequested())
         {
-
-            bool unexpectedWorkerExit = false;
 
             for (auto &worker : workers)
             {
-                if (worker.pid <= 0)
-                    continue;
-
+                if (worker.pid <= 0) continue;
                 const auto result = reapWorkerNonBlocking(worker);
-
-                if (result == WorkerWaitResult::REAPED ||
-                    result == WorkerWaitResult::ERROR)
-                {
-                    unexpectedWorkerExit = true;
-                    break;
-                }
+                if (result != WorkerWaitResult::REAPED) continue;
+                worker.commandPipe.closeAll();
+                worker.statusPipe.closeAll();
+                auto failure = makeEnvelope(MessageType::ELEVATOR_TELEMETRY,
+                    ModuleId::CAR_CONTROLLER, ModuleId::DISPATCHER, sequence++);
+                auto &t = failure.payload.telemetry;
+                t.elevatorId = worker.id;
+                t.currentFloor = worker.previous.currentFloor;
+                t.state = ElevatorOperationalState::OUT_OF_SERVICE;
+                t.available = 0;
+                t.doorStatus = worker.previous.doorStatus;
+                t.occupancy = worker.previous.occupancy;
+                t.maxCapacity = worker.previous.maxCapacity;
+                t.totalDistanceTravelled = worker.previous.totalDistanceTravelled;
+                t.completedTrips = worker.previous.completedTrips;
+                t.emergencyRecallActive = worker.previous.emergencyRecallActive;
+                t.activeCarAlgorithm = static_cast<uint8_t>(worker.previous.activeAlgorithm);
+                carToDisp.send(failure);
+                failure.header.receiver = ModuleId::SUPERVISOR;
+                pipeChan.send(failure);
+                auto event = makeEnvelope(MessageType::ENERGY_EVENT,
+                    ModuleId::CAR_CONTROLLER, ModuleId::ENERGY_MAINTENANCE, sequence++);
+                event.payload.energyEvent.elevatorId = worker.id;
+                event.payload.energyEvent.currentFloor = t.currentFloor;
+                event.payload.energyEvent.activityState = t.state;
+                carToEnergy.send(event);
+                std::cerr << "Car worker " << worker.id << " exited; healthy cars continue\n";
             }
 
-            if (unexpectedWorkerExit)
-                break;
-
-            // Forward emergency recall signals to all three car processes.
-            if (SignalHandler::consumeUsr1())
+            if (CarSignals::consumeUsr1())
             {
-                auto recall = makeEnvelope(
-                    MessageType::EMERGENCY_RECALL,
-                    ModuleId::CAR_CONTROLLER,
-                    ModuleId::CAR_CONTROLLER,
-                    sequence++);
-
-                recall.payload.emergencyRecall.activate = 1;
-                recall.payload.emergencyRecall.recallFloor = config::kMinFloor;
-                broadcastToWorkers(recall);
+                auto stop = makeEnvelope(MessageType::CAR_EMERGENCY_STOP,
+                    ModuleId::CAR_CONTROLLER, ModuleId::CAR_CONTROLLER, sequence++);
+                stop.payload.emergencyRecall.activate = 1;
+                broadcastToWorkers(stop);
             }
 
             // Commands from the Supervisor.
@@ -646,7 +686,7 @@ namespace elevator::car_controller
                 {
                     if (supervisorCommand.payload.emergencyRecall.activate != 0) {
                         if (gCarWorkerProcessGroup <= 0 ||
-                            ::killpg(gCarWorkerProcessGroup, SignalHandler::recallSignal()) != 0) {
+                            ::killpg(gCarWorkerProcessGroup, CarSignals::recallSignal()) != 0) {
                             std::cerr << "Car Controller: killpg emergency recall failed: "
                                       << std::strerror(errno) << "\n";
                             broadcastToWorkers(supervisorCommand); // safe fallback
@@ -654,6 +694,11 @@ namespace elevator::car_controller
                     } else {
                         broadcastToWorkers(supervisorCommand); // clear is not a signal
                     }
+                }
+                else if (supervisorCommand.header.type == MessageType::SET_CAR_ALGORITHM ||
+                         supervisorCommand.header.type == MessageType::CAR_EMERGENCY_STOP)
+                {
+                    broadcastToWorkers(supervisorCommand);
                 }
                 else if (supervisorCommand.header.type == MessageType::CABIN_DESTINATION ||
                          supervisorCommand.header.type == MessageType::BOARD_PASSENGER ||
@@ -719,6 +764,15 @@ namespace elevator::car_controller
                 while (worker.statusPipe.receive(message, 0) ==
                        ChannelPollStatus::MESSAGE_READY)
                 {
+                    if (message.header.type == MessageType::CAR_COMMAND_RESULT) {
+                        message.header.receiver = ModuleId::SUPERVISOR;
+                        pipeChan.send(message);
+                        if (message.payload.carCommandResult.command == MessageType::HALL_REQUEST_ASSIGN) {
+                            message.header.receiver = ModuleId::DISPATCHER;
+                            carToDisp.send(message); // Module 2 must consume this result in its follow-up.
+                        }
+                        continue;
+                    }
                     if (message.header.type != MessageType::ELEVATOR_TELEMETRY)
                     {
                         continue;
@@ -757,8 +811,8 @@ namespace elevator::car_controller
                                   data.totalDistanceTravelled - oldDistance)
                             : 0;
 
-                    if (floorsMoved > 0 ||
-                        data.state != worker.previous.state)
+                    const auto now = std::chrono::steady_clock::now();
+                    if (worker.lastTelemetry.time_since_epoch().count() != 0)
                     {
                         auto energyEvent = makeEnvelope(
                             MessageType::ENERGY_EVENT,
@@ -767,8 +821,9 @@ namespace elevator::car_controller
                             sequence++);
 
                         energyEvent.payload.energyEvent.elevatorId = data.elevatorId;
-                        energyEvent.payload.energyEvent.activityState = data.state;
-                        energyEvent.payload.energyEvent.durationMs = 100;
+                        energyEvent.payload.energyEvent.activityState = worker.previous.state;
+                        energyEvent.payload.energyEvent.durationMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - worker.lastTelemetry).count());
+                        energyEvent.payload.energyEvent.tripsCompleted = static_cast<uint32_t>(data.completedTrips >= worker.previous.completedTrips ? data.completedTrips - worker.previous.completedTrips : 0);
                         energyEvent.payload.energyEvent.floorsMoved = floorsMoved;
                         energyEvent.payload.energyEvent.currentFloor = data.currentFloor;
                         energyEvent.payload.energyEvent.emergencyRecallActive =
@@ -777,6 +832,7 @@ namespace elevator::car_controller
                         carToEnergy.send(energyEvent);
                     }
 
+                    worker.lastTelemetry = now;
                     worker.previous.elevatorId = data.elevatorId;
                     worker.previous.currentFloor = data.currentFloor;
                     worker.previous.currentDirection = data.currentDirection;
@@ -785,6 +841,8 @@ namespace elevator::car_controller
                     worker.previous.occupancy = data.occupancy;
                     worker.previous.maxCapacity = data.maxCapacity;
                     worker.previous.available = data.available != 0;
+                    worker.previous.emergencyRecallActive = data.emergencyRecallActive != 0;
+                    worker.previous.activeAlgorithm = static_cast<SchedulingAlgorithm>(data.activeCarAlgorithm);
                     worker.previous.totalDistanceTravelled =
                         data.totalDistanceTravelled;
                     worker.previous.completedTrips = data.completedTrips;
@@ -809,4 +867,6 @@ namespace elevator::car_controller
 
         return 0;
     }
-}
+
+
+} // namespace elevator::car_controller
