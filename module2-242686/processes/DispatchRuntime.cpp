@@ -148,9 +148,8 @@ namespace elevator::dispatcher
         std::condition_variable inboundCv;
         std::deque<IPCEnvelope> inboundMessages;
 
-        std::mutex assignmentMutex;
-        std::condition_variable assignmentCv;
-        bool dispatchRequested = false;
+        // One token per dispatch cycle, posted after earlier intake messages.
+        PosixSemaphore cycles{0};
 
         // Pipe writes and sequence generation are shared by both threads.
         std::mutex resultWriteMutex;
@@ -269,7 +268,7 @@ namespace elevator::dispatcher
             {
                 std::unique_lock<std::mutex> lock(inboundMutex);
 
-                inboundCv.wait(lock, [&]()
+                inboundCv.wait_for(lock, std::chrono::milliseconds(100), [&]()
                 {
                     return stopping.load() || !inboundMessages.empty();
                 });
@@ -277,6 +276,7 @@ namespace elevator::dispatcher
                 if (stopping.load() && inboundMessages.empty())
                     break;
 
+                if (inboundMessages.empty()) continue;
                 message = inboundMessages.front();
                 inboundMessages.pop_front();
             }
@@ -387,14 +387,7 @@ namespace elevator::dispatcher
 
                 case MessageType::DISPATCH_CYCLE:
                 {
-                    // The intake thread signals the assignment thread
-                    // only after processing preceding incoming messages.
-                    {
-                        std::lock_guard<std::mutex> lock(assignmentMutex);
-                        dispatchRequested = true;
-                    }
-
-                    assignmentCv.notify_one();
+                    if (!cycles.post()) stopping.store(true);
                     break;
                 }
 
@@ -441,19 +434,9 @@ case MessageType::REQUEST_COMPLETED:
                                                               {
         while (true)
         {
-            {
-                std::unique_lock<std::mutex> lock(assignmentMutex);
-
-                assignmentCv.wait(lock, [&]()
-                {
-                    return stopping.load() || dispatchRequested;
-                });
-
-                if (stopping.load())
-                    break;
-
-                dispatchRequested = false;
-            }
+            if (stopping.load()) break;
+            if (!cycles.timedWait(100)) continue;
+            if (stopping.load()) break;
 
             const auto assignments = dispatcher.dispatchAllAvailable();
 
@@ -477,7 +460,7 @@ case MessageType::REQUEST_COMPLETED:
                 {
                     stopping.store(true);
                     inboundCv.notify_all();
-                    assignmentCv.notify_all();
+                    cycles.post();
                     break;
                 }
             }
@@ -510,7 +493,7 @@ case MessageType::REQUEST_COMPLETED:
         {
             stopping.store(true);
             inboundCv.notify_all();
-            assignmentCv.notify_all();
+            cycles.post();
 
             intakeThread.join();
             assignmentThread.join();
@@ -551,7 +534,7 @@ case MessageType::REQUEST_COMPLETED:
         stopping.store(true);
 
         inboundCv.notify_all();
-        assignmentCv.notify_all();
+        cycles.post();
 
         if (intakeThread.joinable())
             intakeThread.join();
@@ -563,8 +546,18 @@ case MessageType::REQUEST_COMPLETED:
         return 0;
     }
 
+    namespace {
+        volatile sig_atomic_t cycleDue = 0;
+        void onDispatchAlarm(int) { cycleDue = 1; }
+    }
+
     int runDispatcherProcess(PipeChannel &pipeChan, const std::string &ipcDir)
     {
+        struct sigaction action{};
+        action.sa_handler = onDispatchAlarm;
+        sigemptyset(&action.sa_mask);
+        if (::sigaction(SIGALRM, &action, nullptr) != 0) return 1;
+
         NamedFifo carToDisp(ipcDir + "/car_to_disp.fifo");
         NamedFifo energyToDisp(ipcDir + "/energy_to_disp.fifo");
         NamedFifo extToDisp(ipcDir + "/ext_to_disp.fifo");
@@ -608,8 +601,9 @@ case MessageType::REQUEST_COMPLETED:
 
         while (running && !SignalHandler::isShutdownRequested())
         {
-            if (SignalHandler::consumeAlrm())
+            if (cycleDue)
             {
+                cycleDue = 0;
                 auto dispatchCycle = makeEnvelope(
                     MessageType::DISPATCH_CYCLE,
                     ModuleId::DISPATCHER,
