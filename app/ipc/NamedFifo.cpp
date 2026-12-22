@@ -89,32 +89,21 @@ bool NamedFifo::send(const IPCEnvelope& envelope) const {
         return false;
     }
 
-    const auto* raw = reinterpret_cast<const uint8_t*>(&envelope);
-    std::size_t totalWritten = 0;
-
-    while (totalWritten < sizeof(IPCEnvelope)) {
-        const ssize_t n = ::write(fd_,
-                                  raw + totalWritten,
-                                  sizeof(IPCEnvelope) - totalWritten);
-        if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                struct pollfd pfd {};
-                pfd.fd = fd_;
-                pfd.events = POLLOUT;
-                ::poll(&pfd, 1, 50);
-                continue;
-            }
+    const int flags = ::fcntl(fd_, F_GETFL);
+    if (flags < 0 || ::fcntl(fd_, F_SETFL, flags | O_NONBLOCK) < 0)
+        return false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    do {
+        const ssize_t n = ::write(fd_, &envelope, sizeof(envelope));
+        if (n == static_cast<ssize_t>(sizeof(envelope))) return true;
+        // Frames fit PIPE_BUF and are written atomically.
+        if (n >= 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK))
             return false;
-        }
-        if (n == 0) {
+        struct pollfd pfd { fd_, POLLOUT, 0 };
+        if (::poll(&pfd, 1, 10) > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)))
             return false;
-        }
-        totalWritten += static_cast<std::size_t>(n);
-    }
-    return true;
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
 }
 
 ChannelPollStatus NamedFifo::receive(IPCEnvelope& outEnvelope, int timeoutMs) const {

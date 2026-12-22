@@ -11,7 +11,7 @@ namespace elevator::ipc
 {
 
     inline constexpr uint32_t kProtocolMagic = 0x454C4556; // "ELEV"
-    inline constexpr uint16_t kProtocolVersion = 1;
+    inline constexpr uint16_t kProtocolVersion = 2;
     inline constexpr std::size_t kMaxPipeAtomicBytes = 4096;
 
     enum class MessageType : uint16_t
@@ -40,7 +40,10 @@ namespace elevator::ipc
         RUN_DEADLOCK_CHECK = 21,
         CABIN_DESTINATION = 22,
         BOARD_PASSENGER = 23,
-        ALIGHT_PASSENGER = 24
+        ALIGHT_PASSENGER = 24,
+        SET_CAR_ALGORITHM = 25,
+        CAR_EMERGENCY_STOP = 26,
+        CAR_COMMAND_RESULT = 27
     };
 
 #pragma pack(push, 1)
@@ -86,6 +89,10 @@ namespace elevator::ipc
         uint16_t pendingStopsMask = 0;
         int32_t nextTargetFloor = 0;
         uint8_t emergencyRecallActive = 0;
+        uint8_t activeCarAlgorithm = static_cast<uint8_t>(SchedulingAlgorithm::LOOK);
+        int32_t workerPid = 0;
+        uint64_t movementStack = 0;
+        uint64_t doorStack = 0;
     };
 
     struct RequestCompletedPayload
@@ -110,6 +117,7 @@ namespace elevator::ipc
         ElevatorOperationalState activityState = ElevatorOperationalState::IDLE;
         uint32_t durationMs = 0;
         uint32_t floorsMoved = 0;
+        uint32_t tripsCompleted = 0;
         int32_t currentFloor = 1;
         uint8_t emergencyRecallActive = 0;
     };
@@ -125,6 +133,13 @@ namespace elevator::ipc
         char elevatorId = 'A';
         int32_t floor = 1;
         int32_t passengerCount = 1;
+    };
+
+    struct CarCommandResultPayload {
+        char elevatorId = 'A';
+        MessageType command = MessageType::HEARTBEAT;
+        ErrorCode result = ErrorCode::OK;
+        uint64_t requestId = 0;
     };
 
     struct ProcessReadyPayload
@@ -253,6 +268,7 @@ namespace elevator::ipc
         EnergyEventPayload energyEvent;
         EmergencyRecallPayload emergencyRecall;
         CarControlPayload carControl;
+        CarCommandResultPayload carCommandResult;
         ProcessReadyPayload processReady;
         StatusReportPayload statusReport;
         SetDispatchAlgorithmPayload setDispatchAlgorithm;

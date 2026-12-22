@@ -17,6 +17,9 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
 # Core library
 add_library(elevator_core STATIC
+    module3-242716/processes/EnergyRuntime.cpp
+    module2-242686/processes/DispatchRuntime.cpp
+    module1-242731/processes/CarRuntime.cpp
     # Member 1 - Subhan: Car Controller
     module1-242731/car_controller/Elevator.cpp
     module1-242731/car_controller/StopScheduler.cpp
