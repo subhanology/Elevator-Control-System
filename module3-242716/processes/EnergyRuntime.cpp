@@ -156,8 +156,105 @@ namespace elevator::energy_maintenance
         payload.deadlockTimeNs = deadlockTimeNs;
     }
 
+    namespace {
+        volatile sig_atomic_t faultRequested = 0;
+        void requestFault(int) { faultRequested = 1; }
+
+        // Fork before starting either pthread. Only the audit thread uses the link.
+        class AuditProcess {
+            pid_t pid = -1;
+            PipeChannel link;
+        public:
+            bool start(const std::string& dir) {
+                PipeChannel requests, replies;
+                if (!requests.create() || !replies.create()) return false;
+                const int input = requests.readFd(), output = replies.writeFd();
+                const auto in = std::to_string(input), out = std::to_string(output);
+                const long limit = ::sysconf(_SC_OPEN_MAX);
+                if (limit < 0) return false;
+                pid = ::fork();
+                if (pid < 0) return false;
+                if (pid == 0) {
+                    for (long fd = 3; fd < limit; ++fd)
+                        if (fd != input && fd != output) ::close(fd);
+                    ::execl("/proc/self/exe", "elevator_module_proc",
+                            "--module", "energy_audit", "--pipe-read", in.c_str(),
+                            "--pipe-write", out.c_str(), "--ipc-dir", dir.c_str(),
+                            static_cast<char*>(nullptr));
+                    ::_exit(127);
+                }
+                requests.closeRead();
+                replies.closeWrite();
+                // Move the two one-way channels without duplicating descriptor ownership.
+                commands = std::move(requests);
+                link = std::move(replies);
+                IPCEnvelope ready{};
+                return link.receive(ready, 3000) == ChannelPollStatus::MESSAGE_READY &&
+                       ready.header.type == MessageType::PROCESS_READY &&
+                       ready.payload.processReady.pid == pid;
+            }
+
+            bool sample(uint64_t total, uint64_t faults, uint64_t sequence, bool& healthy) {
+                auto msg = makeEnvelope(MessageType::STATUS_REPORT, ModuleId::ENERGY_MAINTENANCE,
+                                        ModuleId::ENERGY_MAINTENANCE, sequence);
+                msg.payload.statusReport.metricA = total;
+                msg.payload.statusReport.metricB = faults;
+                IPCEnvelope result{};
+                if (!commands.send(msg) ||
+                    link.receive(result, 250) != ChannelPollStatus::MESSAGE_READY ||
+                    result.header.type != MessageType::STATUS_REPORT ||
+                    result.header.sequenceNumber != sequence ||
+                    result.payload.statusReport.pid != pid) return false;
+                healthy = result.payload.statusReport.healthy != 0;
+                return true;
+            }
+
+            ~AuditProcess() {
+                commands.closeAll();
+                link.closeAll();
+                if (pid <= 0) return;
+                for (int i = 0; i < 30; ++i) {
+                    const auto rc = ::waitpid(pid, nullptr, WNOHANG);
+                    if (rc == pid || (rc < 0 && errno == ECHILD)) return;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                ::kill(pid, SIGKILL);
+                while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+            }
+        private:
+            PipeChannel commands;
+        };
+    }
+
+    int runEnergyAudit(PipeChannel& channel) {
+        auto ready = makeEnvelope(MessageType::PROCESS_READY, ModuleId::ENERGY_MAINTENANCE,
+                                  ModuleId::ENERGY_MAINTENANCE);
+        ready.payload.processReady.pid = ::getpid();
+        if (!channel.send(ready)) return 2;
+        uint64_t previousTotal = 0;
+        while (!SignalHandler::isShutdownRequested()) {
+            IPCEnvelope msg{};
+            const auto status = channel.receive(msg, 100);
+            if (status == ChannelPollStatus::TIMEOUT) continue;
+            if (status == ChannelPollStatus::CLOSED_OR_EOF) break;
+            if (status != ChannelPollStatus::MESSAGE_READY ||
+                msg.header.type != MessageType::STATUS_REPORT) return 3;
+            auto& report = msg.payload.statusReport;
+            report.pid = ::getpid();
+            // Cumulative energy must never decrease. Active faults degrade health.
+            report.healthy = report.metricA >= previousTotal && report.metricB == 0;
+            previousTotal = report.metricA;
+            if (!channel.send(msg)) return 4;
+        }
+        return 0;
+    }
+
     int runEnergyMaintenanceProcess(PipeChannel &pipeChan, const std::string &ipcDir)
     {
+        struct sigaction action{};
+        action.sa_handler = requestFault;
+        sigemptyset(&action.sa_mask);
+        if (::sigaction(SIGUSR2, &action, nullptr) != 0) return 1;
         NamedFifo carToEnergy(ipcDir + "/car_to_energy.fifo");
         NamedFifo energyToDisp(ipcDir + "/energy_to_disp.fifo");
         NamedFifo energyToCar(ipcDir + "/energy_to_car.fifo");
@@ -182,6 +279,9 @@ namespace elevator::energy_maintenance
              {1, 1, 0},
              {0, 0, 1}});
 
+        AuditProcess audit;
+        if (!audit.start(ipcDir)) return 4;
+        std::atomic<bool> auditHealthy{false}, auditFailed{false};
         std::atomic<bool> workerStop{false};
         std::atomic<uint64_t> auditCycles{0};
         std::atomic<uint64_t> latestEnergyMilliKwh{0};
@@ -261,10 +361,12 @@ namespace elevator::energy_maintenance
         const auto activeFaults =
             maintenance.getActiveFaults();
 
-        // Keep these reads as part of the maintenance audit.
-        (void)energySnapshot;
-        (void)activeFaults;
-
+        bool healthy = false;
+        if (!audit.sample(energySnapshot, activeFaults.size(), auditCycles.load()+1, healthy)) {
+            auditFailed.store(true);
+            break;
+        }
+        auditHealthy.store(healthy);
         auditCycles.fetch_add(1);
     } }))
         {
@@ -378,8 +480,10 @@ namespace elevator::energy_maintenance
 
         while (!SignalHandler::isShutdownRequested())
         {
-            if (SignalHandler::consumeUsr2())
+            if (auditFailed.load()) break;
+            if (faultRequested)
             {
+                faultRequested = 0;
                 maintenance.reportFault('B', FaultType::MOTOR_MALFUNCTION,
                                         "SIGUSR2 simulated fault", "SignalHandler");
                 publishFaultAlert('B', FaultType::MOTOR_MALFUNCTION);
@@ -408,7 +512,7 @@ namespace elevator::energy_maintenance
                     report.payload.statusReport.metricA = totalEnergyMilliKwh;
                     report.payload.statusReport.metricB =
                         energySamplingThread.observedActualStackSizeBytes();
-                    report.payload.statusReport.healthy = 1;
+                    report.payload.statusReport.healthy = auditHealthy.load();
                     (void)trySendWithoutBlocking(pipeChan, report);
                 }
                 else if (cmd.header.type == MessageType::REPORT_MAINTENANCE_FAULT)
@@ -522,6 +626,6 @@ namespace elevator::energy_maintenance
             << auditCycles.load()
             << std::endl;
 
-        return 0;
+        return auditFailed.load() ? 5 : 0;
     }
 }
