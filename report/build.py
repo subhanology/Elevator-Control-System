@@ -64,7 +64,7 @@ y=section(405,'How a hall call travels','A passenger on Floor 4 requests UP. The
 y=section(y,'Process boundaries','The supervisor launches three module processes and waits for readiness. Their children are three car workers, one request allocator and one energy audit process. The same worker executable runs different roles. Unnamed pipes link parents and children. Named FIFOs carry messages between modules.')
 y=section(y,'User interface and storage','The shared Qt window polls IPC with a timer and updates the shaft view and module tabs. SQLite stores requests, telemetry, maintenance history and system events. The simulation uses an eight-passenger default capacity. Physical safety control is outside its scope.')
 assert y<726
-note(706,'Reading guide   Pages 2–7 pair each module with its experiment. Page 8 explains Emergency Recall. Page 9 records integration tests, contribution scope and the remaining lab checks.')
+note(706,'Reading guide   Pages 2–7 pair each module with its experiment. Page 8 explains Emergency Recall. Page 9 records integration tests, contribution scope and the completed lab verification.')
 c.showPage()
 for i,slug in enumerate(['01-car','02-dispatch','03-energy']):
     lines=(root/(slug+'.md')).read_text().splitlines()
@@ -110,17 +110,18 @@ para(y+311,'Each group size has 30 runs rotating through starting floors 10, 7 a
 assert y+390<789
 c.showPage()
 page(9,'Verification   /   Contributions','What the checks establish')
-para(156,'The Linux source run completed 14 test executables. The three independent xv6 patches and the combined patch each applied to a fresh baseline. The combined source matched the integrated kernel and user files.')
+para(156,'The WSL lab log records 14 Linux test executables, a successful CMake build and 17 of 17 CTest passes (28.66 s). The qmake smoke test exited cleanly. All four xv6 variants applied, built and booted.')
 table(219,['Check','Evidence','Status'],[
  ['Linux runtime','Core, module, IPC and stress tests','Passed'],
  ['Recall recovery','Stall, repair and clean shutdown','Passed'],
  ['Experiments','Four CSV files and eight graphs','Checked'],
  ['xv6 source','Three X7 diffs and X8 combined','Matched'],
- ['Qt and SQLite','Build, CTest and display checks','Lab run pending'],
- ['xv6 execution','Build, boot and guest outputs','Lab run pending']],[62,205,431])
-y=section(458,'Integration and shutdown','The live FIFO test closes the assignment reader, observes a retry and receives the same request ID after reopening. The process tests exercise SIGINT and child cleanup. The full desktop check must also confirm the Qt window exits and that no FIFOs remain after closing the application.')
+ ['Qt and SQLite','17/17 CTest; qmake exit 0','Passed'],
+ ['xv6 execution','3 individual + 1 combined boot','Passed'],
+ ['Manual GUI','11 scenarios reported by team','Reported pass']],[62,205,431])
+y=section(473,'Kernel and live system','weighttest reported high/low work ratios of 8.08 and 8.24 in separate and combined runs. memtest passed cap and inheritance checks. tracetest confirmed parent and child tracing. The live FIFO retry delivered the original call ID. SIGINT tests passed child reaping. The team reported recall, faults and recovery working in the GUI.')
 y=section(y,'Contribution record','Subhan’s module covers car motion, stops, worker signals and weighted scheduling. Jawad’s covers intake, allocation, retries and tracing. Ahmad’s covers energy, fault recovery, resource safety and page limits. All three modules participate in recall. These are design responsibilities. The recall-monitor and SCAN/LOOK changes shared commit da25a60 under Subhan’s account.')
-y=section(y,'Reproducing the results','Run tools/final-check.sh with --source for Linux checks and --lab for desktop and kernel verification. Run tools/reproduce-experiments.sh in a separate worktree. See experiments/METHODS.md for model assumptions and the X9 notes for console evidence. Retain the actual lab output with the submission.')
+y=section(y,'Reproducing the results','See report/verification.md for console excerpts, manual observations and limitations. Run tools/final-check.sh --lab to reproduce the checks. Run tools/reproduce-experiments.sh in a separate worktree. The instructor’s unseen tests and per-member lab demonstrations remain for the assessment.')
 assert y<799,y
 c.showPage()
 c.save()

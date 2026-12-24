@@ -34,7 +34,7 @@ The first command runs without Qt. The GUI requires a display such as WSLg. Run 
 
 The experiment inputs, units and limitations are in [METHODS.md](experiments/METHODS.md). Regenerate with `bash tools/reproduce-experiments.sh`. Run in a separate worktree to avoid modifying submitted graphs.
 
-The authoritative kernel submissions are the three X7 files and one X8 file in [submission-patches](xv6-riscv/submission-patches). Older root-level patches are historical. Do not apply submission diffs to this already integrated kernel. Run `bash tools/verify-xv6.sh` from a full clone, then follow [X9](xv6-riscv/submission-patches/X9_Build_Boot_Verification.md) to build, boot and capture actual output. The final report and lab demonstration remain separate deliverables.
+The authoritative kernel submissions are the three X7 files and one X8 file in [submission-patches](xv6-riscv/submission-patches). Older root-level patches are historical. Do not apply submission diffs to this already integrated kernel. Run `bash tools/verify-xv6.sh` from a full clone, then follow [X9](xv6-riscv/submission-patches/X9_Build_Boot_Verification.md) to build, boot and capture actual output. The syllabus also requires the final report and a live lab demonstration.
 
 ## Final verification and Qt Creator
 
@@ -52,4 +52,4 @@ qmake6 "$project" && make -j2
 
 ## Project report
 
-[Read the nine-page report](report/Elevator-Control-System.pdf). After the lab run, update the evidence on page 9 in report/build.py using the actual results. Install python3-reportlab and fonts-dejavu-core, then run `python3 report/build.py` from the repository root. Review the regenerated PDF before committing any updates.
+[Read the nine-page report](report/Elevator-Control-System.pdf). The WSL test results and reported desktop observations are recorded on page 9 and in [verification.md](report/verification.md). Install python3-reportlab and fonts-dejavu-core, then run `python3 report/build.py` from the repository root. Review the regenerated PDF before committing any updates.

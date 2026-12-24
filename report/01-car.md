@@ -13,7 +13,7 @@ Two pthreads with 1 MiB stacks share the elevator. Semaphores pass the next tick
 SCAN goes to the building boundary before reversing. LOOK reverses at the last requested floor. The Car Controller tab sends the selected algorithm to the live workers and displays their reported state, pending stops, load, doors, recall status, PIDs and stack sizes.
 
 ## xv6   Weighted scheduling
-setprocweight accepts values 1–100. The scheduler selects a runnable process with the smallest stride pass. A larger weight adds a smaller stride. A child inherits its parent’s settings. On one hart, weighttest compares work at weights 10 and 40 over a shared tick window. The expected direction is more work at 40. The observed ratio requires a guest run.
+setprocweight accepts values 1–100. The scheduler selects a runnable process with the smallest stride pass. A larger weight adds a smaller stride. A child inherits its parent’s settings. On one hart, weighttest compares work at weights 10 and 40 over a shared tick window. The expected direction is more work at 40. The individual and combined guest runs measured work ratios of 8.08 and 8.24 respectively. These are observed workload results, and can vary between executions.
 
 ## Final check
 At Floor 5, request Floors 7 and 3 while heading up. SCAN should travel 12 floors and LOOK 6. Stop a car during recall, remove only one of two restrictions and confirm it stays still until both restrictions clear.
