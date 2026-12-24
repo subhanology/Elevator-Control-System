@@ -7,6 +7,25 @@
 using namespace elevator;
 using namespace elevator::car_controller;
 int main() {
+    Elevator locked('A', 8);
+    locked.setEmergencyStop(true);
+    locked.setOutOfService(true);
+    locked.triggerEmergencyRecall();
+    locked.setOutOfService(false);
+    for (int i = 0; i < 4; ++i) locked.tick();
+    assert(locked.currentFloor() == 8 && !locked.isAvailable());
+    locked.setEmergencyStop(false);
+    for (int i = 0; i < 20; ++i) {
+        const auto previous = locked.getSnapshot();
+        locked.tick();
+        if (previous.doorStatus != DoorStatus::CLOSED)
+            assert(locked.currentFloor() == previous.currentFloor);
+    }
+    assert(locked.currentFloor() == 1 && locked.doorStatus() == DoorStatus::CLOSED);
+    assert(locked.completedTrips() == 0);
+    locked.clearEmergencyRecall();
+    assert(locked.isAvailable());
+    std::cout << "PASS: independent stop and maintenance restrictions during recall\n";
     Elevator faulted('A', 7);
     faulted.setOutOfService(true);
     faulted.triggerEmergencyRecall();
