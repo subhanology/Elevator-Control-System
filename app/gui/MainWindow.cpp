@@ -183,77 +183,43 @@ namespace elevator::gui
         connect(hallUpBtn_, &QPushButton::clicked, this, &MainWindow::onSubmitHallUp);
         connect(hallDownBtn_, &QPushButton::clicked, this, &MainWindow::onSubmitHallDown);
 
-        // 2. Cabin & Passenger Panel
-        auto *cabinGroup = new QGroupBox("2. Cabin Destination & Passenger Load", opsTab);
-        auto *cabinVBox = new QVBoxLayout(cabinGroup);
-        auto *cabinTopRow = new QHBoxLayout();
-        cabinTopRow->addWidget(new QLabel("Select Elevator:", cabinGroup));
-        cabinCarCombo_ = new QComboBox(cabinGroup);
-        cabinCarCombo_->addItems({"Elevator A", "Elevator B", "Elevator C"});
-        cabinTopRow->addWidget(cabinCarCombo_);
-
-        boardBtn_ = new QPushButton("Board +1 Passenger", cabinGroup);
-        alightBtn_ = new QPushButton("Alight -1 Passenger", cabinGroup);
-        cabinTopRow->addWidget(boardBtn_);
-        cabinTopRow->addWidget(alightBtn_);
-        cabinVBox->addLayout(cabinTopRow);
-
-        auto *floorGrid = new QGridLayout();
-        for (int f = config::kMinFloor; f <= config::kMaxFloor; ++f)
-        {
-            auto *btn = new QPushButton(QString("Floor %1").arg(f), cabinGroup);
-            connect(btn, &QPushButton::clicked, this, [this, f]()
-                    { onCabinFloorClicked(f); });
-            floorGrid->addWidget(btn, (f - 1) / 5, (f - 1) % 5);
-        }
-        cabinVBox->addLayout(floorGrid);
-        opsLayout->addWidget(cabinGroup);
-
+        auto *carPanel = new car_controller::CarControllerPanel(rightTabs);
+        carPanel_ = carPanel;
+        carPanel->setObjectName("carPanel");
+        cabinCarCombo_ = carPanel->carSelector;
+        boardBtn_ = carPanel->boardButton;
+        alightBtn_ = carPanel->alightButton;
+        carAlgoCombo_ = carPanel->algorithmSelector;
+        telemetryTable_ = carPanel->telemetryTable;
         connect(boardBtn_, &QPushButton::clicked, this, &MainWindow::onBoardPassenger);
         connect(alightBtn_, &QPushButton::clicked, this, &MainWindow::onAlightPassenger);
+        for (int f = config::kMinFloor; f <= config::kMaxFloor; ++f)
+            connect(carPanel->floorButtons[f-1], &QPushButton::clicked, this, [this, f]{ onCabinFloorClicked(f); });
+        connect(carAlgoCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                this, &MainWindow::onCarAlgoChanged);
+        auto sendStop = [this](bool stop) {
+            auto command = ipc::makeEnvelope(ipc::MessageType::CAR_EMERGENCY_STOP,
+                ModuleId::SUPERVISOR, ModuleId::CAR_CONTROLLER);
+            command.payload.emergencyRecall.activate = stop ? 1 : 0;
+            if (!supervisor_.sendCommandToModule(ModuleId::CAR_CONTROLLER, command))
+                appendLogLine("[CAR ERROR] Emergency stop command failed.");
+        };
+        connect(carPanel->stopButton, &QPushButton::clicked, this, [sendStop]{sendStop(true);});
+        connect(carPanel->resumeButton, &QPushButton::clicked, this, [sendStop]{sendStop(false);});
+        rightTabs->addTab(carPanel, "Car Controller");
 
-        // 3. Scheduling Algorithms & Emergency Recall
-        auto *schedGroup = new QGroupBox("3. Scheduling Algorithms & Emergency Controls", opsTab);
+        auto *schedGroup = new QGroupBox("Dispatcher and Emergency Recall", opsTab);
         auto *schedLayout = new QHBoxLayout(schedGroup);
-
-        schedLayout->addWidget(new QLabel("Car Scheduler:", schedGroup));
-        carAlgoCombo_ = new QComboBox(schedGroup);
-        carAlgoCombo_->addItems({"LOOK (Boundary-Optimized)", "SCAN (Full-Sweep)"});
-        schedLayout->addWidget(carAlgoCombo_);
-
-        schedLayout->addWidget(new QLabel("Dispatcher:", schedGroup));
         dispAlgoCombo_ = new QComboBox(schedGroup);
         dispAlgoCombo_->addItems({"PRIORITY + Aging", "FCFS"});
         schedLayout->addWidget(dispAlgoCombo_);
-
         emergencyRecallCheck_ = new QCheckBox("EMERGENCY RECALL (Floor 1)", schedGroup);
-        emergencyRecallCheck_->setStyleSheet("QCheckBox { color: #ef4444; font-weight: bold; }");
         schedLayout->addWidget(emergencyRecallCheck_);
         opsLayout->addWidget(schedGroup);
-
-        connect(carAlgoCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-                this, &MainWindow::onCarAlgoChanged);
         connect(dispAlgoCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, &MainWindow::onDispAlgoChanged);
         connect(emergencyRecallCheck_, &QCheckBox::toggled,
                 this, &MainWindow::onEmergencyRecallToggled);
-
-        // 4. Live Telemetry Table
-        telemetryTable_ = new QTableWidget(3, 9, opsTab);
-
-        telemetryTable_->setHorizontalHeaderLabels({"Car",
-                                                    "Floor",
-                                                    "Dir",
-                                                    "State",
-                                                    "Doors",
-                                                    "Load",
-                                                    "Distance / Trips",
-                                                    "Assigned Stops",
-                                                    "Recall Progress"});
-        telemetryTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        telemetryTable_->verticalHeader()->setVisible(false);
-        telemetryTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        opsLayout->addWidget(telemetryTable_);
 
         // Live Dispatcher Queue Panel
         auto *dispatcherGroup =
@@ -298,7 +264,7 @@ namespace elevator::gui
         statsBannerLabel_ = new QLabel("Dispatcher Stats: Ready", opsTab);
         opsLayout->addWidget(statsBannerLabel_);
 
-        rightTabs->addTab(opsTab, "Operations & Telemetry");
+        rightTabs->addTab(opsTab, "Dispatcher");
 
         // --- Tab 2: Energy, Maintenance & OS Resource Algorithms ---
         auto *maintTab = new QWidget(rightTabs);
@@ -381,6 +347,7 @@ namespace elevator::gui
         auto *logLayout = new QVBoxLayout(logTab);
         eventLogView_ = new QPlainTextEdit(logTab);
         eventLogView_->setReadOnly(true);
+        eventLogView_->setMaximumBlockCount(500);
         logLayout->addWidget(eventLogView_);
         rightTabs->addTab(logTab, "System & SQLite3 Log");
     }
@@ -555,9 +522,13 @@ namespace elevator::gui
     {
         const SchedulingAlgorithm algo =
             (index == 1) ? SchedulingAlgorithm::SCAN : SchedulingAlgorithm::LOOK;
-        controller_.setSchedulingAlgorithm(algo);
-        appendLogLine(QString("[CONFIG] Car Controller algorithm set to %1")
-                          .arg(index == 1 ? "SCAN" : "LOOK"));
+        auto command = ipc::makeEnvelope(ipc::MessageType::SET_CAR_ALGORITHM,
+            ModuleId::SUPERVISOR, ModuleId::CAR_CONTROLLER);
+        command.payload.setDispatchAlgorithm.algorithm = static_cast<uint8_t>(algo);
+        if (!supervisor_.sendCommandToModule(ModuleId::CAR_CONTROLLER, command))
+            appendLogLine("[CAR ERROR] Scheduling command failed.");
+        else
+            appendLogLine("[CONFIG] Scheduling change requested; see worker telemetry for confirmation.");
     }
 
     void MainWindow::onDispAlgoChanged(int index)
@@ -835,6 +806,7 @@ namespace elevator::gui
                     recallProgress = QString("RECALLING → F%1").arg(config::kMinFloor);
             }
             telemetryTable_->setItem(r, 8, new QTableWidgetItem(recallProgress));
+            telemetryTable_->setItem(r, 9, new QTableWidgetItem(s.activeAlgorithm == SchedulingAlgorithm::SCAN ? "SCAN" : "LOOK"));
         }
     }
 
@@ -1122,6 +1094,11 @@ namespace elevator::gui
             if (status != ipc::ChannelPollStatus::MESSAGE_READY)
                 break;
 
+            if (message.header.type == ipc::MessageType::CAR_COMMAND_RESULT) {
+                const auto& result = message.payload.carCommandResult;
+                appendLogLine(QString("[CAR %1] Command result: %2").arg(QChar(result.elevatorId)).arg(toString(result.result)));
+                continue;
+            }
             if (message.header.type !=
                 ipc::MessageType::ELEVATOR_TELEMETRY)
                 continue;
@@ -1168,6 +1145,8 @@ namespace elevator::gui
             snapshot.emergencyRecallActive =
                 data.emergencyRecallActive != 0;
 
+            snapshot.activeAlgorithm = static_cast<SchedulingAlgorithm>(data.activeCarAlgorithm);
+            if (carPanel_) carPanel_->showWorker(static_cast<int>(index), data.workerPid, data.movementStack, data.doorStack);
             snapshot.pendingStopCount = 0;
 
             for (int floor = config::kMinFloor;
