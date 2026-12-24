@@ -20,6 +20,8 @@ add_library(elevator_core STATIC
     module3-242716/processes/EnergyRuntime.cpp
     module2-242686/processes/DispatchRuntime.cpp
     module1-242731/processes/CarRuntime.cpp
+    module1-242731/threads/CarWorkerThreads.cpp
+    module1-242731/signals/CarSignals.cpp
     # Member 1 - Subhan: Car Controller
     module1-242731/car_controller/Elevator.cpp
     module1-242731/car_controller/StopScheduler.cpp
@@ -164,3 +166,4 @@ add_executable(test_phase11_end_to_end_scenarios
 target_link_libraries(test_phase11_end_to_end_scenarios PRIVATE elevator_core)
 add_dependencies(test_phase11_end_to_end_scenarios elevator_module_proc)
 add_test(NAME Phase11EndToEndScenariosTests COMMAND test_phase11_end_to_end_scenarios)
+add_subdirectory(module1-242731/tests)

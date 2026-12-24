@@ -1,0 +1,10 @@
+add_executable(test_car_runtime test_car_runtime.cpp)
+target_link_libraries(test_car_runtime PRIVATE elevator_core)
+add_test(NAME Module1CarRuntimeTests COMMAND test_car_runtime)
+add_executable(test_car_process_runtime test_car_process_runtime.cpp)
+target_link_libraries(test_car_process_runtime PRIVATE elevator_core)
+add_dependencies(test_car_process_runtime elevator_module_proc)
+# Supervisor resolves the worker binary relative to CTest working directory.
+set_target_properties(test_car_runtime test_car_process_runtime PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+add_test(NAME Module1CarProcessRuntimeTests COMMAND test_car_process_runtime)
+set_tests_properties(Module1CarProcessRuntimeTests PROPERTIES WORKING_DIRECTORY "${PROJECT_BINARY_DIR}" TIMEOUT 30)
