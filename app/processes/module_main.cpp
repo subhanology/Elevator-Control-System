@@ -98,6 +98,8 @@ int main(int argc, char *argv[])
     {
         return elevator::dispatcher::runRequestAllocationWorker(supervisorPipe);
     }
+    if (args.role == "energy_audit")
+        return elevator::energy_maintenance::runEnergyAudit(supervisorPipe);
     if (args.role == "energy_maintenance")
     {
         return elevator::energy_maintenance::runEnergyMaintenanceProcess(supervisorPipe, args.ipcDir);
