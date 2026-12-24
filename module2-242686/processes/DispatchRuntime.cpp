@@ -605,6 +605,7 @@ case MessageType::REQUEST_COMPLETED:
 
         uint64_t sequence = 1;
         bool running = true;
+        bool recallPaused = false;
         ::alarm(1);
 
         // Announce Dispatcher readiness only after its child is ready.
@@ -673,6 +674,7 @@ case MessageType::REQUEST_COMPLETED:
 
                 if (command.header.type == MessageType::EMERGENCY_RECALL)
                 {
+                    recallPaused = command.payload.emergencyRecall.activate != 0;
                     // Dispatcher owns request suspension/rejection only.
                     // The Supervisor independently notifies Car Controller,
                     // which signals the dedicated car-worker process group.
@@ -735,6 +737,7 @@ case MessageType::REQUEST_COMPLETED:
                 if (hall.header.type == MessageType::HALL_REQUEST_SUBMIT)
                 {
 
+                    if (recallPaused) continue;
                     if (!commandPipe.send(hall))
                     {
                         running = false;
@@ -753,6 +756,7 @@ case MessageType::REQUEST_COMPLETED:
                 if (result.header.type == MessageType::HALL_REQUEST_ASSIGN)
                 {
 
+                    if (recallPaused) continue;
                     if (!dispToCar.send(result))
                     {
                         std::cerr << "Dispatcher: FIFO failure, requeueing call\n";

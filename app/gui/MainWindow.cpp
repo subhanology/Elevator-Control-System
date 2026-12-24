@@ -199,8 +199,8 @@ namespace elevator::gui
 
     void MainWindow::onHallFloorChanged(int floor)
     {
-        hallUpBtn_->setEnabled(floor < config::kMaxFloor);
-        hallDownBtn_->setEnabled(floor > config::kMinFloor);
+        hallUpBtn_->setEnabled(!dispatcher_.isEmergencyRecallActive() && floor < config::kMaxFloor);
+        hallDownBtn_->setEnabled(!dispatcher_.isEmergencyRecallActive() && floor > config::kMinFloor);
     }
 
     void MainWindow::triggerHallCall(
@@ -405,6 +405,10 @@ namespace elevator::gui
     void MainWindow::triggerEmergencyRecall(bool activate)
     {
         dispatcher_.setEmergencyRecallActive(activate);
+        if (activate) {
+            hallUpBtn_->setEnabled(false);
+            hallDownBtn_->setEnabled(false);
+        } else onHallFloorChanged(hallFloorSpin_->value());
         if (workerModulesReady_)
         {
             auto command = ipc::makeEnvelope(

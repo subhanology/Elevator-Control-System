@@ -112,16 +112,18 @@ namespace elevator::dispatcher
     {
         std::lock_guard<std::mutex> lock(mutex_);
 
+        if (active == emergencyRecallActive_) return;
         emergencyRecallActive_ = active;
 
         if (active)
         {
-            queue_.clearPending();
+            // Cars discard their stop lists on recall. Preserve original call IDs.
+            for (auto id : config::kElevatorIds) queue_.retry(id, 0);
 
-            // Remove all semaphore tokens belonging to cleared requests.
-            while (waitingRequests_.tryWait())
-            {
-            }
+            // Pause waiting tokens until normal service resumes.
+            while (waitingRequests_.tryWait()) {}
+        } else {
+            for (std::size_t n = queue_.pendingCount(); n > 0; --n) waitingRequests_.post();
         }
     }
 

@@ -19,5 +19,12 @@ int main() {
     dead.elevatorId = third.assignedElevator;
     dead.available = false;
     d.updateElevatorTelemetry(dead);
-    assert(d.dispatchNext(9000)->assignedElevator != dead.elevatorId);
+    assert(d.dispatchNext(9000).value().assignedElevator != dead.elevatorId);
+    d.setEmergencyRecallActive(true);
+    assert(d.waitingRequestSemaphoreValue() == 0);
+    assert(!d.dispatchNext(9100));
+    assert(d.submitHallRequest(4, Direction::UP) == ErrorCode::ELEVATOR_UNAVAILABLE);
+    d.setEmergencyRecallActive(false);
+    assert(d.waitingRequestSemaphoreValue() == 1);
+    assert(d.dispatchNext(9200).value().requestId == id);
 }
