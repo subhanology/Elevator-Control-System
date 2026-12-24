@@ -32,6 +32,9 @@ int main(int argc, char *argv[])
     {
         MainWindow window(dbPath);
         window.show();
+        assert(window.findChild<QWidget*>("carPanel"));
+        assert(window.findChild<QWidget*>("dispatcherPanel"));
+        assert(window.findChild<QWidget*>("energyPanel"));
         app.processEvents();
 
         // 1. Submit hall calls & cabin destination via GUI actions

@@ -77,6 +77,7 @@ namespace elevator::gui
 
     private:
         void buildUi();
+        void buildEnergyPanel(QTabWidget *rightTabs);
         void buildDispatcherPanel(QTabWidget *rightTabs);
         void appendLogLine(const QString &text);
         void refreshTelemetryTable(const std::array<ElevatorSnapshot, config::kElevatorCount> &snaps);

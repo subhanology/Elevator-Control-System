@@ -49,6 +49,7 @@ add_library(elevator_core STATIC
     app/gui/ElevatorShaftWidget.cpp
     module1-242731/gui/CarControllerPanel.cpp
     module2-242686/gui/DispatcherPanel.cpp
+    module3-242716/gui/EnergyPanel.cpp
     app/gui/MainWindow.cpp
 )
 
