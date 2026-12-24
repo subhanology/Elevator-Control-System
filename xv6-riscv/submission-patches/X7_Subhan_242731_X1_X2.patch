@@ -11,7 +11,7 @@ index a26f3db..bd3d1a5 100644
  fs.img: mkfs/mkfs README $(UPROGS)
  	mkfs/mkfs fs.img README $(UPROGS)
 diff --git a/kernel/proc.c b/kernel/proc.c
-index 31f23a3..bffe131 100644
+index 31f23a3..d91b58a 100644
 --- a/kernel/proc.c
 +++ b/kernel/proc.c
 @@ -124,6 +124,8 @@ allocproc(void)
@@ -43,12 +43,13 @@ index 31f23a3..bffe131 100644
    // copy saved user registers.
    *(np->trapframe) = *(p->trapframe);
  
-@@ -442,25 +450,41 @@ scheduler(void)
+@@ -442,25 +450,45 @@ scheduler(void)
      intr_off();
  
      int found = 0;
 +    struct proc *best = 0;
 +    uint64 best_pass = ~0ULL;
++    int best_pid = -1;
 +
 +    // Select the runnable process with the smallest virtual pass.
 +    // Locks are acquired one at a time to remain safe on multiple CPUs.
@@ -68,6 +69,7 @@ index 31f23a3..bffe131 100644
 +          (best == 0 || p->stride_pass < best_pass)) {
 +        best = p;
 +        best_pass = p->stride_pass;
++        best_pid = p->pid;
 +      }
 +      release(&p->lock);
 +    }
@@ -78,7 +80,9 @@ index 31f23a3..bffe131 100644
 +      acquire(&best->lock);
 +
 +      // Another CPU may have selected this process after our scan.
-+      if (best->state == RUNNABLE) {
++      // The slot could have been reused or scheduled between locks.
++      if (best->state == RUNNABLE && best->pid == best_pid &&
++          best->stride_pass == best_pass) {
 +        uint64 stride = 1000000ULL / (uint)best->weight;
 +        if (stride == 0)
 +          stride = 1;
@@ -141,14 +145,13 @@ index 5a4a39f..2902821 100644
  #define SYS_sync   22
 +#define SYS_setprocweight 23
 diff --git a/kernel/sysproc.c b/kernel/sysproc.c
-index cd25557..70ec398 100644
+index cd25557..dcbc84c 100644
 --- a/kernel/sysproc.c
 +++ b/kernel/sysproc.c
-@@ -110,3 +110,22 @@ sys_uptime(void)
+@@ -110,3 +110,21 @@ sys_uptime(void)
    release(&tickslock);
    return xticks;
  }
-+
 +
 +// Set the calling process's CPU scheduling weight.
 +uint64
@@ -180,7 +183,7 @@ index 29aad59..ead4325 100644
  // ulib.c
  int stat(const char *, struct stat *);
 diff --git a/user/usys.pl b/user/usys.pl
-index 4d054e8..572dbf4 100755
+index 4d054e8..572dbf4 100644
 --- a/user/usys.pl
 +++ b/user/usys.pl
 @@ -43,3 +43,4 @@ entry("sbrk");
@@ -190,10 +193,10 @@ index 4d054e8..572dbf4 100755
 +entry("setprocweight");
 diff --git a/user/weighttest.c b/user/weighttest.c
 new file mode 100644
-index 0000000..5d6d8a2
+index 0000000..d259a66
 --- /dev/null
 +++ b/user/weighttest.c
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,68 @@
 +#include "kernel/types.h"
 +#include "kernel/stat.h"
 +#include "user/user.h"
@@ -217,17 +220,48 @@ index 0000000..5d6d8a2
 +
 +  printf("PASS: weight validation\n");
 +
-+  int pid = fork();
-+  if (pid < 0) {
-+    printf("FAIL: fork\n");
++  // Both workers use the same tick window. Use CPUS=1 for CPU-share comparison.
++  int results[2], start = uptime() + 20, finish = start + 120;
++  if (pipe(results) < 0) exit(1);
++  int weights[2] = {10, 40};
++  struct sample { int weight; uint64 work; } sample;
++  for (int i = 0; i < 2; ++i) {
++    int pid = fork();
++    if (pid < 0) exit(1);
++    if (pid == 0) {
++      close(results[0]);
++      if (setprocweight(weights[i]) != 0) exit(1);
++      while (uptime() < start) pause(1);
++      volatile uint64 counter = 0;
++      while (uptime() < finish) {
++        for (int j = 0; j < 10000; ++j) counter++;
++      }
++      sample.weight = weights[i];
++      sample.work = counter;
++      if (write(results[1], &sample, sizeof(sample)) != sizeof(sample)) exit(1);
++      close(results[1]);
++      exit(0);
++    }
++  }
++  close(results[1]);
++  uint64 low = 0, high = 0;
++  for (int i = 0; i < 2; ++i) {
++    if (read(results[0], &sample, sizeof(sample)) != sizeof(sample)) exit(1);
++    printf("weight %d: work %lu\n", sample.weight, sample.work);
++    if (sample.weight == 10) low = sample.work;
++    if (sample.weight == 40) high = sample.work;
++  }
++  close(results[0]);
++  for (int i = 0; i < 2; ++i) {
++    int status = -1;
++    if (wait(&status) < 0 || status != 0) exit(1);
++  }
++  if (!low || !high) exit(1);
++  printf("high/low CPU work ratio x100 = %lu\n", high * 100 / low);
++  if (high <= low) {
++    printf("FAIL: higher weight did not receive more work (use CPUS=1)\n");
 +    exit(1);
 +  }
-+  if (pid == 0) {
-+    printf("Child inherited scheduling weight\n");
-+    exit(0);
-+  }
-+
-+  wait(0);
-+  printf("PASS: fork inheritance path exercised\n");
++  printf("ALL WEIGHTTEST CHECKS PASSED\n");
 +  exit(0);
 +}
