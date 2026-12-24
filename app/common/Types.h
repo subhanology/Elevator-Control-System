@@ -74,6 +74,7 @@ struct HallRequest {
     char assignedElevator = '\0';
     uint64_t assignmentTimestampMs = 0;
     bool completed = false;
+    bool acknowledged = false;
 };
 
 struct CabinRequest {

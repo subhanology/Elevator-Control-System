@@ -162,8 +162,10 @@ namespace elevator::dispatcher
             return channel.send(message);
         };
 
+        std::mutex snapshotMutex;
         auto publishDispatcherSnapshot = [&]()
         {
+            std::lock_guard<std::mutex> guard(snapshotMutex);
             const auto history = dispatcher.getRequestHistory();
             const auto stats = dispatcher.getStatistics();
 
@@ -302,9 +304,15 @@ namespace elevator::dispatcher
                     snapshot.emergencyRecallActive =
                         data.emergencyRecallActive != 0;
 
+                    snapshot.nextTargetFloor = data.nextTargetFloor;
+                    for (int f = config::kMinFloor; f <= config::kMaxFloor; ++f) {
+                        snapshot.pendingStops[f] = (data.pendingStopsMask & (1U << f)) != 0;
+                        snapshot.pendingStopCount += snapshot.pendingStops[f];
+                    }
+                    const auto before = dispatcher.getStatistics().pendingCount;
                     dispatcher.updateElevatorTelemetry(snapshot);
                     const auto requests = dispatcher.getRequestHistory();
-                    bool requestStateChanged = false;
+                    bool requestStateChanged = before != dispatcher.getStatistics().pendingCount;
 
                     // Telemetry is frequent (several messages per second).
                     // Publish a Dispatcher snapshot only when it actually
@@ -312,7 +320,7 @@ namespace elevator::dispatcher
                     // fill when a test/client is not consuming UI updates.
                     for (const auto &request : requests)
                     {
-                        if (request.completed || request.assignedElevator == '\0')
+                        if (!request.acknowledged || request.completed || request.assignedElevator == '\0')
                             continue;
 
                         if (request.assignedElevator == snapshot.elevatorId &&
@@ -327,6 +335,16 @@ namespace elevator::dispatcher
                     }
 
                     if (requestStateChanged)
+                        publishDispatcherSnapshot();
+                    break;
+                }
+
+                case MessageType::CAR_COMMAND_RESULT:
+                {
+                    const auto& ack = message.payload.carCommandResult;
+                    if (ack.command == MessageType::HALL_REQUEST_ASSIGN &&
+                        dispatcher.assignmentReply(ack.requestId, ack.elevatorId, message.header.timestampMs,
+                                                   ack.result == ErrorCode::OK))
                         publishDispatcherSnapshot();
                     break;
                 }
@@ -387,6 +405,7 @@ namespace elevator::dispatcher
 
                 case MessageType::DISPATCH_CYCLE:
                 {
+                    if (dispatcher.retryUnanswered()) publishDispatcherSnapshot();
                     if (!cycles.post()) stopping.store(true);
                     break;
                 }
@@ -439,6 +458,7 @@ case MessageType::REQUEST_COMPLETED:
             if (stopping.load()) break;
 
             const auto assignments = dispatcher.dispatchAllAvailable();
+            if (!assignments.empty()) publishDispatcherSnapshot();
 
             for (const auto &request : assignments)
             {
@@ -448,6 +468,7 @@ case MessageType::REQUEST_COMPLETED:
                     ModuleId::CAR_CONTROLLER,
                     sequence.fetch_add(1));
 
+                assign.header.timestampMs = request.assignmentTimestampMs;
                 assign.payload.hallAssign.requestId = request.requestId;
                 assign.payload.hallAssign.elevatorId =
                     request.assignedElevator;
@@ -464,7 +485,7 @@ case MessageType::REQUEST_COMPLETED:
                     break;
                 }
             }
-            publishDispatcherSnapshot();
+            if (assignments.empty()) publishDispatcherSnapshot();
         } });
 
         if (!assignmentStarted)
@@ -674,8 +695,8 @@ case MessageType::REQUEST_COMPLETED:
                    ChannelPollStatus::MESSAGE_READY)
             {
 
-                if (telemetry.header.type ==
-                    MessageType::ELEVATOR_TELEMETRY)
+                if (telemetry.header.type == MessageType::ELEVATOR_TELEMETRY ||
+                    telemetry.header.type == MessageType::CAR_COMMAND_RESULT)
                 {
 
                     if (!commandPipe.send(telemetry))
@@ -734,7 +755,16 @@ case MessageType::REQUEST_COMPLETED:
 
                     if (!dispToCar.send(result))
                     {
-                        std::cerr << "Dispatcher: assignment forwarding failed\n";
+                        std::cerr << "Dispatcher: FIFO failure, requeueing call\n";
+                        auto nack = makeEnvelope(MessageType::CAR_COMMAND_RESULT,
+                            ModuleId::DISPATCHER, ModuleId::DISPATCHER, sequence++, result.header.timestampMs);
+                        auto& reply = nack.payload.carCommandResult;
+                        reply.requestId = result.payload.hallAssign.requestId;
+                        reply.elevatorId = result.payload.hallAssign.elevatorId;
+                        reply.command = MessageType::HALL_REQUEST_ASSIGN;
+                        reply.result = ErrorCode::IPC_ERROR;
+                        if (!commandPipe.send(nack)) running = false;
+                        dispToCar.openForWrite(10);
                     }
                 }
                 else if (result.header.type == MessageType::STATUS_REPORT ||
@@ -746,7 +776,8 @@ case MessageType::REQUEST_COMPLETED:
                         std::cerr
                             << "Dispatcher: failed to forward Supervisor update\n";
 
-                        running = false;
+                        // The next snapshot replaces a delayed GUI update.
+                        break;
                     }
                 }
             }

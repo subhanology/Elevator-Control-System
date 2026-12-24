@@ -118,6 +118,36 @@ bool RequestQueue::markCompleted(uint64_t requestId) {
     return false;
 }
 
+bool RequestQueue::reply(uint64_t id, char car, uint64_t attempt, bool accepted) {
+    for (auto& r : requests_) {
+        if (r.requestId != id || r.completed || r.acknowledged ||
+            r.assignedElevator != car || r.assignmentTimestampMs != attempt) continue;
+        if (accepted) r.acknowledged = true;
+        else {
+            r.assignedElevator = '\0';
+            r.assignmentTimestampMs = 0;
+        }
+        return true;
+    }
+    return false;
+}
+
+// Keep the original arrival and priority on a failed delivery or lost car.
+std::size_t RequestQueue::retry(char failedCar, uint64_t now) {
+    std::size_t count = 0;
+    for (auto& r : requests_) {
+        if (r.completed || !r.assignedElevator) continue;
+        if (failedCar ? r.assignedElevator != failedCar :
+            (r.acknowledged || now < r.assignmentTimestampMs || now-r.assignmentTimestampMs < 3000))
+            continue;
+        r.assignedElevator = '\0';
+        r.assignmentTimestampMs = 0;
+        r.acknowledged = false;
+        ++count;
+    }
+    return count;
+}
+
 void RequestQueue::clearPending() {
     std::vector<HallRequest> retained;
     retained.reserve(requests_.size());
