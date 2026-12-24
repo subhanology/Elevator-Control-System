@@ -49,3 +49,7 @@ cd "$HOME/elevator-qmake"
 qmake6 "$project" && make -j2
 ./bin/elevator_sim
 ```
+
+## Project report
+
+[Read the nine-page report](report/Elevator-Control-System.pdf). After the lab run, update the evidence on page 9 in report/build.py using the actual results. Install python3-reportlab and fonts-dejavu-core, then run `python3 report/build.py` from the repository root. Review the regenerated PDF before committing any updates.
