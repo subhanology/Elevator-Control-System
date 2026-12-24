@@ -99,7 +99,13 @@ namespace elevator::energy_maintenance
                 energy[i].operatingCycles;
         }
 
-        const auto history = maintenance.getHistory();
+        auto history = maintenance.getHistory();
+        // Keep the oldest running jobs visible even after many new reports.
+        std::stable_sort(history.begin(), history.end(), [](const auto& a, const auto& b) {
+            auto rank = [](const auto& r) { return r.resolved ? 0 : (r.allocated ? 2 : 1); };
+            if (rank(a) != rank(b)) return rank(a) < rank(b);
+            return a.maintenanceId > b.maintenanceId;
+        });
         const auto active = maintenance.getActiveFaults();
         const auto resources = maintenance.getResourceSnapshot();
 
@@ -110,11 +116,10 @@ namespace elevator::energy_maintenance
             static_cast<uint32_t>(
                 std::min(history.size(), ipc::kMaxMaintenanceRecords));
 
-        const std::size_t firstHistoryIndex =
-            history.size() - payload.historyCount;
+
         for (std::size_t i = 0; i < payload.historyCount; ++i)
         {
-            const auto &source = history[firstHistoryIndex + i];
+            const auto &source = history[history.size() - 1 - i];
             auto &target = payload.records[i];
 
             target.maintenanceId = source.maintenanceId;
@@ -269,15 +274,7 @@ namespace elevator::energy_maintenance
         energy_maintenance::EnergyMonitor energyMonitor;
         energy_maintenance::MaintenanceManager maintenance;
 
-        maintenance.configureResourcePool(
-            {3, 3, 2},
-            {"Elevator-A", "Elevator-B", "Elevator-C"},
-            {{2, 2, 1},
-             {2, 1, 2},
-             {1, 1, 1}},
-            {{1, 0, 1},
-             {1, 1, 0},
-             {0, 0, 1}});
+        maintenance.startJobPool();
 
         AuditProcess audit;
         if (!audit.start(ipcDir)) return 4;
@@ -569,7 +566,7 @@ namespace elevator::energy_maintenance
                                                  event.activityState,
                                                  event.durationMs,
                                                  event.floorsMoved,
-                                                 0);
+                                                 event.tripsCompleted);
                     const int index = recallIndex(event.elevatorId);
                     if (index >= 0) {
                         auto &watch = recallWatches[static_cast<std::size_t>(index)];

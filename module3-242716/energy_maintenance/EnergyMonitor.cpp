@@ -42,8 +42,7 @@ void EnergyMonitor::recordActivity(char elevatorId,
 
     if (floorsMoved > 0 ||
         state == ElevatorOperationalState::MOVING_UP ||
-        state == ElevatorOperationalState::MOVING_DOWN ||
-        state == ElevatorOperationalState::EMERGENCY_RECALL) {
+        state == ElevatorOperationalState::MOVING_DOWN) {
         const double addedMoveEnergy =
             (static_cast<double>(floorsMoved) * coefficients_.movingEnergyPerFloorKwh) +
             (seconds * coefficients_.movingEnergyPerSecondKwh);
@@ -51,7 +50,7 @@ void EnergyMonitor::recordActivity(char elevatorId,
         m.totalEstimatedEnergyKwh += addedMoveEnergy;
         m.movementTimeMs += durationMs;
         m.floorsTravelled += floorsMoved;
-        m.operatingCycles += 1;
+
     } else if (state == ElevatorOperationalState::DOOR_OPENING ||
                state == ElevatorOperationalState::DOOR_OPEN ||
                state == ElevatorOperationalState::DOOR_CLOSING) {
@@ -59,8 +58,9 @@ void EnergyMonitor::recordActivity(char elevatorId,
         m.doorEnergyKwh += addedDoorEnergy;
         m.totalEstimatedEnergyKwh += addedDoorEnergy;
         m.doorTimeMs += durationMs;
-        m.operatingCycles += 1;
-    } else if (state == ElevatorOperationalState::IDLE ||
+
+    } else if (state == ElevatorOperationalState::EMERGENCY_RECALL ||
+               state == ElevatorOperationalState::IDLE ||
                state == ElevatorOperationalState::WAITING) {
         const double addedIdleEnergy = seconds * coefficients_.idleEnergyPerSecondKwh;
         m.idleEnergyKwh += addedIdleEnergy;
@@ -69,6 +69,7 @@ void EnergyMonitor::recordActivity(char elevatorId,
     }
 
     m.completedTrips += tripsCompleted;
+    m.operatingCycles += tripsCompleted;
 }
 
 void EnergyMonitor::syncFromSnapshot(const ElevatorSnapshot& previousSnapshot,

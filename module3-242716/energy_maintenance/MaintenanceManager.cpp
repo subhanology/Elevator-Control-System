@@ -36,6 +36,24 @@ int MaintenanceManager::indexForId(char elevatorId) const noexcept {
     return -1;
 }
 
+void MaintenanceManager::startJobPool() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    // One repair per car and two complete sets of technician, bay and kit.
+    liveJobs_ = banker_.configure({2,2,2}, {"A","B","C"},
+        {{1,1,1},{1,1,1},{1,1,1}}, {{0,0,0},{0,0,0},{0,0,0}});
+    scheduleLocked();
+}
+
+void MaintenanceManager::scheduleLocked() {
+    if (!liveJobs_) return;
+    for (auto& rec : records_) {
+        if (rec.resolved || rec.allocated) continue;
+        const auto idx = indexForId(rec.elevatorId);
+        rec.allocated = banker_.requestResources(idx, {1,1,1}).granted;
+        rec.technicianAssigned = rec.allocated ? "In service" : "Waiting for resources";
+    }
+}
+
 void MaintenanceManager::recomputeRestrictionsLocked() {
     restricted_ = {false, false, false};
     for (const auto& rec : records_) {
@@ -71,6 +89,7 @@ uint64_t MaintenanceManager::reportFault(char elevatorId,
     rec.createdAtMs = (timestampMs > 0) ? timestampMs : currentMonotonicMs();
 
     records_.push_back(rec);
+    scheduleLocked();
     recomputeRestrictionsLocked();
     return rec.maintenanceId;
 }
@@ -80,7 +99,11 @@ bool MaintenanceManager::resolveFault(uint64_t maintenanceId,
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto& rec : records_) {
         if (rec.maintenanceId == maintenanceId && !rec.resolved) {
+            if (liveJobs_ && (!rec.allocated ||
+                !banker_.releaseResources(indexForId(rec.elevatorId), {1,1,1}))) return false;
+            rec.allocated = false;
             rec.resolved = true;
+            scheduleLocked();
             rec.completedAtMs =
                 (completedTimestampMs > 0) ? completedTimestampMs : currentMonotonicMs();
             recomputeRestrictionsLocked();
