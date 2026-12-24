@@ -122,7 +122,10 @@ void Elevator::setOutOfService(bool outOfService) {
         if (doorStatus_ == DoorStatus::CLOSED) {
             state_ = ElevatorOperationalState::OUT_OF_SERVICE;
         }
-    } else if (!emergencyRecallActive_) {
+    } else if (emergencyRecallActive_) {
+        // Clearing the last restriction resumes a suspended recall.
+        triggerEmergencyRecall();
+    } else {
         available_ = true;
         if (doorStatus_ == DoorStatus::CLOSED) {
             state_ = ElevatorOperationalState::IDLE;

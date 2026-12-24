@@ -26,6 +26,11 @@ int main(int argc, char* argv[]) {
 
     elevator::gui::MainWindow window("data/elevator_system.db");
     window.show();
+    QTimer shutdownTimer;
+    QObject::connect(&shutdownTimer, &QTimer::timeout, &app, [&app]{
+        if (elevator::signals::SignalHandler::isShutdownRequested()) app.quit();
+    });
+    shutdownTimer.start(50);
 
     if (headlessSmokeTest) {
         window.triggerHallCall(4, elevator::Direction::UP, 3);

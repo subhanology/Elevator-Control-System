@@ -49,6 +49,7 @@ using namespace elevator::ipc;
         bool ready = false;
         bool running = false;
         ElevatorSnapshot previous{};
+        uint64_t unsentFloors = 0, unsentTrips = 0, unsentMs = 0;
         std::chrono::steady_clock::time_point lastTelemetry{};
     };
 
@@ -403,6 +404,7 @@ using namespace elevator::ipc;
                 if (reportOutcome) {
                     auto response = makeEnvelope(MessageType::CAR_COMMAND_RESULT,
                         ModuleId::CAR_CONTROLLER, ModuleId::CAR_CONTROLLER, sequence++);
+                    response.header.timestampMs = command.header.timestampMs;
                     response.payload.carCommandResult.elevatorId = elevatorId;
                     response.payload.carCommandResult.command = command.header.type;
                     response.payload.carCommandResult.result = outcome;
@@ -585,7 +587,7 @@ using namespace elevator::ipc;
         }
 
         uint64_t sequence = 1;
-        uint64_t totalTrips = 0;
+
         uint64_t totalDistance = 0;
 
         auto sendToWorker = [&](char elevatorId, const IPCEnvelope &message)
@@ -597,6 +599,7 @@ using namespace elevator::ipc;
             }
             auto failure = makeEnvelope(MessageType::CAR_COMMAND_RESULT,
                 ModuleId::CAR_CONTROLLER, ModuleId::SUPERVISOR, sequence++);
+            failure.header.timestampMs = message.header.timestampMs;
             failure.payload.carCommandResult.elevatorId = elevatorId;
             failure.payload.carCommandResult.command = message.header.type;
             failure.payload.carCommandResult.result = ErrorCode::IPC_ERROR;
@@ -769,7 +772,7 @@ using namespace elevator::ipc;
                         pipeChan.send(message);
                         if (message.payload.carCommandResult.command == MessageType::HALL_REQUEST_ASSIGN) {
                             message.header.receiver = ModuleId::DISPATCHER;
-                            carToDisp.send(message); // Module 2 must consume this result in its follow-up.
+                            if (!carToDisp.send(message)) std::cerr << "Assignment acknowledgement unavailable\n";
                         }
                         continue;
                     }
@@ -822,14 +825,19 @@ using namespace elevator::ipc;
 
                         energyEvent.payload.energyEvent.elevatorId = data.elevatorId;
                         energyEvent.payload.energyEvent.activityState = worker.previous.state;
-                        energyEvent.payload.energyEvent.durationMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - worker.lastTelemetry).count());
-                        energyEvent.payload.energyEvent.tripsCompleted = static_cast<uint32_t>(data.completedTrips >= worker.previous.completedTrips ? data.completedTrips - worker.previous.completedTrips : 0);
-                        energyEvent.payload.energyEvent.floorsMoved = floorsMoved;
+                        worker.unsentMs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - worker.lastTelemetry).count());
+                        worker.unsentTrips += static_cast<uint64_t>(data.completedTrips >= worker.previous.completedTrips ? data.completedTrips - worker.previous.completedTrips : 0);
+                        worker.unsentFloors += floorsMoved;
+                        auto &sample = energyEvent.payload.energyEvent;
+                        sample.durationMs = static_cast<uint32_t>(worker.unsentMs);
+                        sample.tripsCompleted = static_cast<uint32_t>(worker.unsentTrips);
+                        sample.floorsMoved = static_cast<uint32_t>(worker.unsentFloors);
                         energyEvent.payload.energyEvent.currentFloor = data.currentFloor;
                         energyEvent.payload.energyEvent.emergencyRecallActive =
                             data.emergencyRecallActive;
 
-                        carToEnergy.send(energyEvent);
+                        if (carToEnergy.send(energyEvent))
+                            worker.unsentMs = worker.unsentFloors = worker.unsentTrips = 0;
                     }
 
                     worker.lastTelemetry = now;
@@ -848,7 +856,7 @@ using namespace elevator::ipc;
                     worker.previous.completedTrips = data.completedTrips;
 
                     totalDistance += floorsMoved;
-                    totalTrips = std::max(totalTrips, data.completedTrips);
+
                 }
             }
 

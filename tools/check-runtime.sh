@@ -12,7 +12,7 @@ for src in "${sources[@]}"; do
 done
 g++ -pthread "$out"/*.o -o "$out/elevator_module_proc"
 ar rcs "$out/core.a" "$out"/*.o
-for src in tests/integration/test_phase6_ipc_processes.cpp module*/tests/test_*.cpp; do
+for src in tests/unit/*.cpp tests/stress/*.cpp tests/integration/test_phase6_ipc_processes.cpp module*/tests/test_*.cpp; do
     echo "Running $src"
     g++ "${flags[@]}" "$src" "$out/core.a" -o "$out/test"
     (cd "$out" && timeout 60 ./test)
