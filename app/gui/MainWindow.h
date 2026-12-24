@@ -8,6 +8,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTabWidget>
 #include <QTimer>
 #include <QHash>
 #include <array>
@@ -76,6 +77,7 @@ namespace elevator::gui
 
     private:
         void buildUi();
+        void buildDispatcherPanel(QTabWidget *rightTabs);
         void appendLogLine(const QString &text);
         void refreshTelemetryTable(const std::array<ElevatorSnapshot, config::kElevatorCount> &snaps);
         void refreshDispatcherPanel();
