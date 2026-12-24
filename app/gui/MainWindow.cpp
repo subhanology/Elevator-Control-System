@@ -443,7 +443,7 @@ namespace elevator::gui
         {
             controller_.triggerEmergencyRecallAll();
             database_.logSystemEvent(ModuleId::SUPERVISOR, "EMERGENCY_RECALL", "CRITICAL",
-                                     "All elevators recalled to Floor 1");
+                                     "Recall requested for Floor 1");
             appendLogLine("[EMERGENCY] Emergency Recall ACTIVATED -> All cars returning to Floor 1");
         }
         else
@@ -629,6 +629,8 @@ namespace elevator::gui
                     stops.isEmpty() ? "-" : stops.join(", ")));
 
             QString recallProgress = "NORMAL";
+            if (dispatcher_.isEmergencyRecallActive() && !s.emergencyRecallActive)
+                recallProgress = s.state == ElevatorOperationalState::OUT_OF_SERVICE ? "FAILED" : "Awaiting worker";
             if (s.emergencyRecallActive)
             {
                 if (s.state == ElevatorOperationalState::OUT_OF_SERVICE)

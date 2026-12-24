@@ -134,6 +134,7 @@ void Elevator::setOutOfService(bool outOfService) {
 }
 
 void Elevator::triggerEmergencyRecall() {
+    if (emergencyRecallActive_ && state_ != ElevatorOperationalState::OUT_OF_SERVICE) return;
     emergencyRecallActive_ = true;
     available_ = false;
     clearAllStops();
@@ -368,7 +369,7 @@ void Elevator::completeCurrentFloorStop() {
             totalStopWaitTicks_ += (currentTick_ - stops_[currentFloor_].queuedAtTick);
         }
         stops_[currentFloor_] = StopEntry{};
-        ++completedTrips_;
+        if (!emergencyRecallActive_) ++completedTrips_;
     }
 }
 

@@ -19,6 +19,15 @@ int main() {
     assert(!faulted.isAvailable());
     faulted.setEmergencyStop(false);
     assert(faulted.isAvailable());
+    Elevator suspended('C', 6);
+    suspended.triggerEmergencyRecall();
+    suspended.setOutOfService(true);
+    suspended.tick();
+    assert(suspended.currentFloor() == 6);
+    suspended.setOutOfService(false);
+    for (int i=0; i<15; ++i) suspended.tick();
+    assert(suspended.currentFloor() == 1 && suspended.isEmergencyRecallActive());
+    assert(suspended.getSnapshot().completedTrips == 0);
     Elevator car('B', 1);
     CarWorkerThreads runtime(car);
     assert(runtime.start());

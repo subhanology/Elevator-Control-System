@@ -588,6 +588,7 @@ using namespace elevator::ipc;
 
         uint64_t sequence = 1;
 
+        bool recalling = false;
         uint64_t totalDistance = 0;
 
         auto sendToWorker = [&](char elevatorId, const IPCEnvelope &message)
@@ -647,7 +648,7 @@ using namespace elevator::ipc;
                 t.maxCapacity = worker.previous.maxCapacity;
                 t.totalDistanceTravelled = worker.previous.totalDistanceTravelled;
                 t.completedTrips = worker.previous.completedTrips;
-                t.emergencyRecallActive = worker.previous.emergencyRecallActive;
+                t.emergencyRecallActive = recalling;
                 t.activeCarAlgorithm = static_cast<uint8_t>(worker.previous.activeAlgorithm);
                 carToDisp.send(failure);
                 failure.header.receiver = ModuleId::SUPERVISOR;
@@ -657,6 +658,9 @@ using namespace elevator::ipc;
                 event.payload.energyEvent.elevatorId = worker.id;
                 event.payload.energyEvent.currentFloor = t.currentFloor;
                 event.payload.energyEvent.activityState = t.state;
+                event.payload.energyEvent.emergencyRecallActive = recalling;
+                // Zero duration distinguishes worker exit from normal samples.
+                event.payload.energyEvent.durationMs = 0;
                 carToEnergy.send(event);
                 std::cerr << "Car worker " << worker.id << " exited; healthy cars continue\n";
             }
@@ -687,7 +691,8 @@ using namespace elevator::ipc;
 
                 if (supervisorCommand.header.type == MessageType::EMERGENCY_RECALL)
                 {
-                    if (supervisorCommand.payload.emergencyRecall.activate != 0) {
+                    recalling = supervisorCommand.payload.emergencyRecall.activate != 0;
+                    if (recalling) {
                         if (gCarWorkerProcessGroup <= 0 ||
                             ::killpg(gCarWorkerProcessGroup, CarSignals::recallSignal()) != 0) {
                             std::cerr << "Car Controller: killpg emergency recall failed: "
@@ -720,9 +725,10 @@ using namespace elevator::ipc;
                         sequence++);
 
                     report.payload.statusReport.pid = ::getpid();
-                    report.payload.statusReport.metricA = workers.size();
+                    report.payload.statusReport.metricA = std::count_if(workers.begin(), workers.end(),
+                        [](const auto& w){ return w.running; });
                     report.payload.statusReport.metricB = totalDistance;
-                    report.payload.statusReport.healthy = 1;
+                    report.payload.statusReport.healthy = report.payload.statusReport.metricA == workers.size();
 
                     pipeChan.send(report);
                 }
@@ -736,7 +742,7 @@ using namespace elevator::ipc;
                 if (assignment.header.type == MessageType::HALL_REQUEST_ASSIGN)
                 {
                     const char target = assignment.payload.hallAssign.elevatorId;
-                    sendToWorker(target, assignment);
+                    if (!recalling) sendToWorker(target, assignment);
                 }
                 else if (assignment.header.type == MessageType::EMERGENCY_RECALL)
                 {
