@@ -39,7 +39,7 @@ Result runScenario(int activeCars, int run) {
     for (const auto index : activeIndices)
         cars[index].triggerEmergencyRecall();
 
-    uint64_t ticks = 0;
+    std::array<uint64_t,3> elapsed{};
     auto allComplete = [&]() {
         for (const auto index : activeIndices) {
             const auto snapshot = cars[index].getSnapshot();
@@ -52,14 +52,21 @@ Result runScenario(int activeCars, int run) {
         return true;
     };
 
-    while (!allComplete() && ticks < kMaxTicks) {
-        for (const auto index : activeIndices)
-            cars[index].tick();
-        ++ticks;
+    uint64_t finish = 0;
+    for (auto index : activeIndices) {
+        auto& car = cars[index];
+        for (uint64_t step=0; step<kMaxTicks; ++step) {
+            auto t = car.getSnapshot();
+            if (t.currentFloor == 1 && t.doorStatus == DoorStatus::CLOSED &&
+                t.state == ElevatorOperationalState::EMERGENCY_RECALL) break;
+            elapsed[index] += t.doorStatus == DoorStatus::CLOSED ?
+                config::kFloorTravelTickMs : config::kDoorOperationTickMs;
+            car.tick();
+        }
+        // Concurrent cars finish when the slowest participant arrives.
+        if (elapsed[index]>finish) finish=elapsed[index];
     }
-
-    return {activeCars, run,
-            ticks * static_cast<uint64_t>(config::kFloorTravelTickMs),
+    return {activeCars, run, finish,
             allComplete()};
 }
 } // namespace
