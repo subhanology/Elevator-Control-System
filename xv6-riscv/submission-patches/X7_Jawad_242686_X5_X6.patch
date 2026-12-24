@@ -1,89 +1,71 @@
-From c559eccfdc2be1369fbf4a28daae09bc6efbc5bc Mon Sep 17 00:00:00 2001
-From: jawadakram2005 <242686@students.au.edu.pk>
-Date: Sat, 19 Dec 2026 19:10:32 +0500
-Subject: [PATCH] Implement X5 X6 syscall tracing for dispatcher
-
----
- xv6-riscv/Makefile         |  1 +
- xv6-riscv/kernel/proc.c    |  3 +++
- xv6-riscv/kernel/proc.h    |  1 +
- xv6-riscv/kernel/syscall.c | 48 ++++++++++++++++++++++++++++++---
- xv6-riscv/kernel/syscall.h |  1 +
- xv6-riscv/kernel/sysproc.c | 19 ++++++++++++++
- xv6-riscv/user/tracetest.c | 54 ++++++++++++++++++++++++++++++++++++++
- xv6-riscv/user/user.h      |  1 +
- xv6-riscv/user/usys.pl     |  1 +
- 9 files changed, 125 insertions(+), 4 deletions(-)
- create mode 100644 xv6-riscv/user/tracetest.c
-
-diff --git a/xv6-riscv/Makefile b/xv6-riscv/Makefile
-index c45924f..066d69b 100644
---- a/xv6-riscv/Makefile
-+++ b/xv6-riscv/Makefile
-@@ -153,6 +153,7 @@ UPROGS=\
+diff --git a/Makefile b/Makefile
+index a26f3db..13e9d36 100644
+--- a/Makefile
++++ b/Makefile
+@@ -151,6 +151,7 @@ UPROGS=\
+ 	$U/_forphan\
+ 	$U/_dorphan\
  	$U/_sync\
- 	$U/_weighttest\
- 	$U/_memtest\
 +	$U/_tracetest\
  
  fs.img: mkfs/mkfs README $(UPROGS)
  	mkfs/mkfs fs.img README $(UPROGS)
-diff --git a/xv6-riscv/kernel/proc.c b/xv6-riscv/kernel/proc.c
-index 07c9d97..9334f07 100644
---- a/xv6-riscv/kernel/proc.c
-+++ b/xv6-riscv/kernel/proc.c
-@@ -124,6 +124,7 @@ allocproc(void)
+diff --git a/kernel/proc.c b/kernel/proc.c
+index 31f23a3..72d99fb 100644
+--- a/kernel/proc.c
++++ b/kernel/proc.c
+@@ -123,6 +123,7 @@ allocproc(void)
+ 
  found:
    p->pid = allocpid();
-   p->memlimit = 0;
 +  p->trace_enabled = 0;
    p->state = USED;
-   p->weight = 10;
-   p->stride_pass = 0;
-@@ -167,6 +168,7 @@ freeproc(struct proc *p)
+ 
+   // Allocate a trapframe page.
+@@ -163,6 +164,7 @@ freeproc(struct proc *p)
+   p->pagetable = 0;
    p->sz = 0;
    p->pid = 0;
-   p->memlimit = 0;
 +  p->trace_enabled = 0;
-   p->weight = 10;
-   p->stride_pass = 0;
    p->name[0] = 0;
-@@ -284,6 +286,7 @@ kfork(void)
+   p->chan = 0;
+   p->killed = 0;
+@@ -274,6 +276,7 @@ kfork(void)
+     return -1;
    }
    np->sz = p->sz;
-   np->memlimit = p->memlimit;
 +  np->trace_enabled = p->trace_enabled;
  
-   // A child inherits its parent's scheduling weight.
-   np->weight = p->weight;
-diff --git a/xv6-riscv/kernel/proc.h b/xv6-riscv/kernel/proc.h
-index f2a9f91..566a280 100644
---- a/xv6-riscv/kernel/proc.h
-+++ b/xv6-riscv/kernel/proc.h
-@@ -90,6 +90,7 @@ struct proc {
+   // copy saved user registers.
+   *(np->trapframe) = *(p->trapframe);
+diff --git a/kernel/proc.h b/kernel/proc.h
+index 5603697..6bb89f3 100644
+--- a/kernel/proc.h
++++ b/kernel/proc.h
+@@ -88,6 +88,7 @@ struct proc {
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
    int pid;              // Process ID
-   int memlimit;
-   int weight;           // CPU scheduling weight (1-100)
 +  int trace_enabled;
-   uint64 stride_pass;   // Virtual runtime for stride scheduling
  
    // wait_lock must be held when using this:
-diff --git a/xv6-riscv/kernel/syscall.c b/xv6-riscv/kernel/syscall.c
-index b199bbf..82011bb 100644
---- a/xv6-riscv/kernel/syscall.c
-+++ b/xv6-riscv/kernel/syscall.c
-@@ -105,6 +105,7 @@ extern uint64 sys_close(void);
+   struct proc *parent; // Parent process
+diff --git a/kernel/syscall.c b/kernel/syscall.c
+index 1800f20..c456139 100644
+--- a/kernel/syscall.c
++++ b/kernel/syscall.c
+@@ -103,6 +103,7 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
  extern uint64 sys_sync(void);
- extern uint64 sys_setprocweight(void);
- extern uint64 sys_setmemlimit(void);
 +extern uint64 sys_settrace(void);
  
  // An array mapping syscall numbers from syscall.h
  // to the function that handles the system call.
-@@ -134,22 +135,61 @@ static uint64 (*syscalls[])(void) = {
+@@ -130,20 +131,57 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
    [SYS_sync]    = sys_sync,
-   [SYS_setprocweight] = sys_setprocweight,
-   [SYS_setmemlimit] = sys_setmemlimit,
 +  [SYS_settrace] = sys_settrace,
    // clang-format on
  };
@@ -114,8 +96,6 @@ index b199bbf..82011bb 100644
 +  case 20: return "mkdir";
 +  case 21: return "close";
 +  case 22: return "sync";
-+  case 23: return "setprocweight";
-+  case 24: return "setmemlimit";
 +  case 25: return "settrace";
 +  default: return "unknown";
 +  }
@@ -137,33 +117,29 @@ index b199bbf..82011bb 100644
 +    p->trapframe->a0 = retval;
 +
 +    if (p->trace_enabled) {
-+      printk("TRACE pid=%d syscall=%s number=%d return=%d\n",
-+             p->pid, syscall_name(num), num, (int)retval);
++      printk("TRACE pid=%d syscall=%s number=%d return=%ld\n",
++             p->pid, syscall_name(num), num, (long)retval);
 +    }
    } else {
--    printk("%d %s: unknown sys call %d\n", p->pid, p->name, num);
-+    printk("%d %s: unknown sys call %d\\n", p->pid, p->name, num);
+     printk("%d %s: unknown sys call %d\n", p->pid, p->name, num);
      p->trapframe->a0 = -1;
-   }
- }
-diff --git a/xv6-riscv/kernel/syscall.h b/xv6-riscv/kernel/syscall.h
-index 83de8c7..341500c 100644
---- a/xv6-riscv/kernel/syscall.h
-+++ b/xv6-riscv/kernel/syscall.h
-@@ -23,3 +23,4 @@
+diff --git a/kernel/syscall.h b/kernel/syscall.h
+index 5a4a39f..cdbcef0 100644
+--- a/kernel/syscall.h
++++ b/kernel/syscall.h
+@@ -21,3 +21,4 @@
+ #define SYS_mkdir  20
+ #define SYS_close  21
  #define SYS_sync   22
- #define SYS_setprocweight 23
- #define SYS_setmemlimit 24
 +#define SYS_settrace 25
-diff --git a/xv6-riscv/kernel/sysproc.c b/xv6-riscv/kernel/sysproc.c
-index 5ea9fa4..0003e2c 100644
---- a/xv6-riscv/kernel/sysproc.c
-+++ b/xv6-riscv/kernel/sysproc.c
-@@ -153,3 +153,22 @@ sys_setmemlimit(void)
-   release(&p->lock);
-   return 0;
+diff --git a/kernel/sysproc.c b/kernel/sysproc.c
+index cd25557..7fb1b6c 100644
+--- a/kernel/sysproc.c
++++ b/kernel/sysproc.c
+@@ -110,3 +110,21 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
  }
-+
 +
 +// Enable or disable syscall tracing for the calling process.
 +uint64
@@ -182,87 +158,67 @@ index 5ea9fa4..0003e2c 100644
 +
 +  return 0;
 +}
-diff --git a/xv6-riscv/user/tracetest.c b/xv6-riscv/user/tracetest.c
+diff --git a/user/tracetest.c b/user/tracetest.c
 new file mode 100644
-index 0000000..f63e3d1
+index 0000000..564ba4e
 --- /dev/null
-+++ b/xv6-riscv/user/tracetest.c
-@@ -0,0 +1,54 @@
++++ b/user/tracetest.c
+@@ -0,0 +1,37 @@
 +#include "kernel/types.h"
 +#include "kernel/stat.h"
 +#include "user/user.h"
 +
++static void
++fail(void)
++{
++  settrace(0);
++  printf("FAIL: trace controls or inheritance test\\n");
++  exit(1);
++}
++
 +int
 +main(void)
 +{
-+  int status = -1;
-+
-+  printf("settrace syscall test\n");
-+
-+  if (settrace(-1) != -1 || settrace(2) != -1) {
-+    printf("FAIL: invalid trace setting validation\n");
-+    exit(1);
-+  }
-+  printf("PASS: invalid trace setting validation\n");
-+
-+  if (settrace(1) != 0) {
-+    printf("FAIL: enable tracing\n");
-+    exit(1);
-+  }
-+  printf("PASS: tracing enabled\n");
-+
-+  getpid();
-+
-+  int pid = fork();
-+  if (pid < 0) {
-+    printf("FAIL: fork\n");
-+    exit(1);
-+  }
-+
-+  if (pid == 0) {
-+    getpid();
-+    printf("PASS: child inherited tracing\n");
++  int parent = getpid(), status = -1;
++  if (settrace(-1) != -1 || settrace(2) != -1 || settrace(1) != 0)
++    fail();
++  if (getpid() != parent)
++    fail();
++  int child = fork();
++  if (child < 0)
++    fail();
++  if (child == 0) {
++    int self = getpid(); // Inherited trace must emit this call.
++    if (self == parent || settrace(0) != 0 || getpid() != self)
++      fail();
 +    exit(0);
 +  }
-+
-+  wait(&status);
-+  if (status != 0) {
-+    printf("FAIL: child test\n");
-+    exit(1);
-+  }
-+
-+  if (settrace(0) != 0) {
-+    printf("FAIL: disable tracing\n");
-+    exit(1);
-+  }
-+
-+  printf("PASS: tracing disabled\n");
-+  getpid();
-+
-+  printf("ALL TRACETEST CHECKS PASSED\n");
++  if (wait(&status) != child || status != 0 || getpid() != parent)
++    fail();
++  if (settrace(0) != 0 || getpid() != parent)
++    fail();
++  printf("TRACE_EXPECT parent=%d child=%d\\n", parent, child);
++  printf("ALL TRACETEST CHECKS PASSED\\n");
 +  exit(0);
 +}
-diff --git a/xv6-riscv/user/user.h b/xv6-riscv/user/user.h
-index 543774b..4046e71 100644
---- a/xv6-riscv/user/user.h
-+++ b/xv6-riscv/user/user.h
-@@ -27,6 +27,7 @@ int uptime(void);
+diff --git a/user/user.h b/user/user.h
+index 29aad59..086726b 100644
+--- a/user/user.h
++++ b/user/user.h
+@@ -25,6 +25,7 @@ char *sys_sbrk(int, int);
+ int pause(int);
+ int uptime(void);
  int sync(void);
- int setprocweight(int);
- int setmemlimit(int);
 +int settrace(int);
  
  // ulib.c
  int stat(const char *, struct stat *);
-diff --git a/xv6-riscv/user/usys.pl b/xv6-riscv/user/usys.pl
-index 53fa208..f1501bf 100644
---- a/xv6-riscv/user/usys.pl
-+++ b/xv6-riscv/user/usys.pl
-@@ -45,3 +45,4 @@ entry("uptime");
+diff --git a/user/usys.pl b/user/usys.pl
+index 4d054e8..2bc0daf 100644
+--- a/user/usys.pl
++++ b/user/usys.pl
+@@ -43,3 +43,4 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
  entry("sync");
- entry("setprocweight");
- entry("setmemlimit");
 +entry("settrace");
--- 
-2.53.0
-

@@ -31,6 +31,8 @@ public:
 
     bool markCompleted(uint64_t requestId);
     void clearPending();
+    bool reply(uint64_t id, char car, uint64_t attempt, bool accepted);
+    std::size_t retry(char failedCar, uint64_t now);
 
     int computeEffectivePriority(const HallRequest& req, uint64_t nowMs) const noexcept;
     void setAgingIntervalMs(uint64_t intervalMs) noexcept;

@@ -35,6 +35,7 @@ public:
     void setAvailable(bool available);
     void setOutOfService(bool outOfService);
     void triggerEmergencyRecall();
+    void setEmergencyStop(bool stopped);
     void clearEmergencyRecall();
 
     void setSchedulingAlgorithm(SchedulingAlgorithm algorithm) noexcept { algorithm_ = algorithm; }
@@ -85,6 +86,8 @@ private:
     int maxCapacity_;
     bool available_;
     bool emergencyRecallActive_;
+    bool faultRestricted_ = false;
+    bool emergencyStopped_ = false;
 
     std::array<StopEntry, config::kMaxFloor + 1> stops_{};
 

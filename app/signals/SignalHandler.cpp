@@ -80,7 +80,6 @@ bool SignalHandler::consumeUsr2() noexcept {
 bool SignalHandler::consumeAlrm() noexcept {
     if (gAlrmFlag != 0) {
         gAlrmFlag = 0;
-    gRealtimeRecallFlag = 0;
         return true;
     }
     return false;

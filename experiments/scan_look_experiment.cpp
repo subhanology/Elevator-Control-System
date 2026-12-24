@@ -1,5 +1,7 @@
 
 #include <array>
+#include <algorithm>
+#include <random>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -22,12 +24,9 @@ int main(int argc, char* argv[])
     std::filesystem::create_directories(
         std::filesystem::path(outputPath).parent_path());
 
-    // Same request sequence and order for both algorithms.
-    // Starting at floor 5, the first request at floor 8 establishes UP.
-    const std::vector<int> workload = {
-        8, 2, 9, 3, 7, 1, 6, 4
-    };
-
+    // Equal paired workloads with seeded randomized floors and initial direction.
+    constexpr int repetitions = 40;
+    std::mt19937 rng(242731);
     const std::array<int, 4> workloadSizes = {
         2, 4, 6, 8
     };
@@ -54,49 +53,27 @@ int main(int argc, char* argv[])
 
     for (int stopCount : workloadSizes)
     {
-        std::vector<int> requests(
-            workload.begin(),
-            workload.begin() + stopCount);
-
-        for (SchedulingAlgorithm algorithm : algorithms)
-        {
-            const auto result = StopScheduler::evaluateWorkload(
-                algorithm,
-                5,
-                Direction::UP,
-                requests);
-
-            if (result.completedStops !=
-                static_cast<uint64_t>(stopCount))
-            {
-                std::cerr
-                    << "ERROR: Incomplete workload for stop count "
-                    << stopCount << '\n';
-                return 2;
+        double wait[2]{}, distance[2]{}, movement[2]{};
+        for (int run = 0; run < repetitions; ++run) {
+            int initial = std::uniform_int_distribution<int>(1, 10)(rng);
+            Direction direction = run % 2 ? Direction::UP : Direction::DOWN;
+            std::vector<int> requests;
+            for (int floor = 1; floor <= 10; ++floor)
+                if (floor != initial) requests.push_back(floor);
+            std::shuffle(requests.begin(), requests.end(), rng);
+            requests.resize(stopCount);
+            for (int i = 0; i < 2; ++i) {
+                const auto result = StopScheduler::evaluateWorkload(algorithms[i], initial, direction, requests);
+                if (result.completedStops != static_cast<uint64_t>(stopCount)) return 2;
+                wait[i] += result.averageWaitingTimeMs;
+                distance[i] += result.totalTravelDistance;
+                movement[i] += result.totalMovementTimeMs;
             }
-
-            const std::string algorithmName =
-                (algorithm == SchedulingAlgorithm::SCAN)
-                    ? "SCAN"
-                    : "LOOK";
-
-            csv << algorithmName << ','
-                << stopCount << ','
-                << result.averageWaitingTimeMs << ','
-                << result.totalTravelDistance << ','
-                << result.totalMovementTimeMs << ','
-                << result.completedStops << '\n';
-
-            std::cout
-                << algorithmName
-                << " | Stops: " << stopCount
-                << " | Average wait: "
-                << result.averageWaitingTimeMs << " ms"
-                << " | Distance: "
-                << result.totalTravelDistance << " floors"
-                << " | Completed: "
-                << result.completedStops
-                << '\n';
+        }
+        for (int i = 0; i < 2; ++i) {
+            csv << (i == 0 ? "SCAN" : "LOOK") << ',' << stopCount << ','
+                << wait[i]/repetitions << ',' << distance[i]/repetitions << ','
+                << movement[i]/repetitions << ',' << stopCount << '\n';
         }
     }
 

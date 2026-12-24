@@ -75,6 +75,10 @@ namespace elevator::dispatcher
         if (idx >= 0)
         {
             latestSnapshots_[idx] = snapshot;
+            if (!snapshot.available && !emergencyRecallActive_ && !snapshot.emergencyRecallActive) {
+                auto n = queue_.retry(snapshot.elevatorId, 0);
+                while (n > 0) { waitingRequests_.post(); --n; }
+            }
         }
     }
 
@@ -108,16 +112,18 @@ namespace elevator::dispatcher
     {
         std::lock_guard<std::mutex> lock(mutex_);
 
+        if (active == emergencyRecallActive_) return;
         emergencyRecallActive_ = active;
 
         if (active)
         {
-            queue_.clearPending();
+            // Cars discard their stop lists on recall. Preserve original call IDs.
+            for (auto id : config::kElevatorIds) queue_.retry(id, 0);
 
-            // Remove all semaphore tokens belonging to cleared requests.
-            while (waitingRequests_.tryWait())
-            {
-            }
+            // Pause waiting tokens until normal service resumes.
+            while (waitingRequests_.tryWait()) {}
+        } else {
+            for (std::size_t n = queue_.pendingCount(); n > 0; --n) waitingRequests_.post();
         }
     }
 
@@ -207,6 +213,22 @@ namespace elevator::dispatcher
             assignedBatch.push_back(*assigned);
         }
         return assignedBatch;
+    }
+
+    bool Dispatcher::assignmentReply(uint64_t id, char car, uint64_t attempt, bool accepted)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!queue_.reply(id, car, attempt, accepted)) return false;
+        if (!accepted) waitingRequests_.post();
+        return true;
+    }
+
+    bool Dispatcher::retryUnanswered(uint64_t now)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto n = queue_.retry(0, now ? now : currentMonotonicMs());
+        for (std::size_t i = 0; i < n; ++i) waitingRequests_.post();
+        return n > 0;
     }
 
     bool Dispatcher::markRequestCompleted(uint64_t requestId)

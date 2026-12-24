@@ -1,46 +1,11 @@
-
-import csv
-import matplotlib.pyplot as plt
-
-input_file = "results/fcfs_priority_results.csv"
-
-results = {
-    "FCFS": {"x": [], "y": []},
-    "Priority": {"x": [], "y": []}
-}
-
-with open(input_file, newline="") as file:
-    reader = csv.DictReader(file)
-
-    for row in reader:
-        algorithm = row["algorithm"]
-
-        results[algorithm]["x"].append(
-            int(row["simultaneous_hall_calls"])
-        )
-
-        results[algorithm]["y"].append(
-            float(row["average_request_to_assignment_ms"])
-        )
-
-plt.figure(figsize=(10, 6))
-
-for algorithm, values in results.items():
-    plt.plot(
-        values["x"],
-        values["y"],
-        marker="o",
-        label=algorithm
-    )
-
-plt.xlabel("Number of Simultaneous Hall Calls")
-plt.ylabel("Average Request-to-Assignment Time (ms)")
-plt.title("FCFS vs Priority Scheduling Performance")
-plt.legend()
-plt.grid(True)
-plt.tight_layout()
-
-plt.savefig("results/fcfs_priority_graph.png", dpi=300)
-plt.show()
-
-print("Graph saved to results/fcfs_priority_graph.png")
+from chart import graph, read
+rows = read("fcfs_priority_results")
+x = sorted({int(r["calls"]) for r in rows})
+for key,suffix,title in [("mean_ms","","All calls share the same mean wait"),
+                         ("urgent_mean_ms","_urgent","Priority reduces the urgent caller’s wait"),
+                         ("normal_mean_ms","_normal","Normal calls wait longer under priority")]:
+    values = {a:[float(r[key]) for r in rows if r["algorithm"]==a] for a in ["FCFS","Priority"]}
+    if key=="mean_ms":
+        assert values["FCFS"]==values["Priority"]
+        values={"Both policies":values["FCFS"]}
+    graph("fcfs_priority_graph"+suffix,title,x,"Simultaneous hall calls","Mean assignment wait (ms)",values)

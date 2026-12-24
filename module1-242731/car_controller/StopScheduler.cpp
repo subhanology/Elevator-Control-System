@@ -112,18 +112,24 @@ AlgorithmBenchmarkResult StopScheduler::evaluateWorkload(
     const std::vector<int>& requestedFloors) {
     Elevator simCar('S', initialFloor);
     simCar.setSchedulingAlgorithm(algorithm);
-    simCar.setInitialDirection(initialDirection);
+
 
     for (int floor : requestedFloors) {
         simCar.addCabinRequest(floor);
     }
 
+    simCar.setInitialDirection(initialDirection);
+    uint64_t elapsed = 0, waitSum = 0;
     constexpr int kMaxSafetyTicks = 500;
     for (int tick = 0; tick < kMaxSafetyTicks; ++tick) {
         if (simCar.state() == ElevatorOperationalState::IDLE && !simCar.hasPendingStops()) {
             break;
         }
+        const auto before = simCar.getSnapshot();
+        elapsed += before.doorStatus == DoorStatus::CLOSED ?
+            config::kFloorTravelTickMs : config::kDoorOperationTickMs;
         simCar.tick();
+        if (simCar.getSnapshot().completedTrips > before.completedTrips) waitSum += elapsed;
     }
 
     const auto snap = simCar.getSnapshot();
@@ -134,8 +140,7 @@ AlgorithmBenchmarkResult StopScheduler::evaluateWorkload(
     result.completedStops = snap.completedTrips;
     if (snap.completedTrips > 0) {
         const double totalWaitMs =
-            static_cast<double>(simCar.totalStopWaitTicks()) *
-            static_cast<double>(config::kFloorTravelTickMs);
+            static_cast<double>(waitSum);
         result.averageWaitingTimeMs = totalWaitMs / static_cast<double>(snap.completedTrips);
     }
     return result;

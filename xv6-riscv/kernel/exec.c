@@ -66,6 +66,8 @@ kexec(char *path, char **argv)
       goto bad;
     if (ph.vaddr + ph.memsz < ph.vaddr)
       goto bad;
+    if (p->memlimit > 0 && ph.vaddr + ph.memsz > (uint64)p->memlimit * PGSIZE)
+      goto bad;
     if (ph.vaddr % PGSIZE != 0)
       goto bad;
     uint64 sz1;
@@ -87,6 +89,8 @@ kexec(char *path, char **argv)
   // Make the first inaccessible as a stack guard.
   // Use the rest as the user stack.
   sz = PGROUNDUP(sz);
+  if (p->memlimit > 0 && sz / PGSIZE + USERSTACK + 1 > (uint64)p->memlimit)
+    goto bad;
   uint64 sz1;
   if ((sz1 = uvmalloc(pagetable, sz, sz + (USERSTACK + 1) * PGSIZE, PTE_W)) ==
       0)

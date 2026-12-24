@@ -8,6 +8,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTabWidget>
 #include <QTimer>
 #include <QHash>
 #include <array>
@@ -16,6 +17,7 @@
 #include "processes/Supervisor.h"
 #include "common/IPCProtocol.h"
 #include "car_controller/CarController.h"
+#include "gui/CarControllerPanel.h"
 #include "common/Config.h"
 #include "common/ElevatorState.h"
 #include "common/Types.h"
@@ -75,6 +77,8 @@ namespace elevator::gui
 
     private:
         void buildUi();
+        void buildEnergyPanel(QTabWidget *rightTabs);
+        void buildDispatcherPanel(QTabWidget *rightTabs);
         void appendLogLine(const QString &text);
         void refreshTelemetryTable(const std::array<ElevatorSnapshot, config::kElevatorCount> &snaps);
         void refreshDispatcherPanel();
@@ -115,6 +119,7 @@ namespace elevator::gui
         QPushButton *hallUpBtn_ = nullptr;
         QPushButton *hallDownBtn_ = nullptr;
 
+        car_controller::CarControllerPanel *carPanel_ = nullptr;
         QComboBox *cabinCarCombo_ = nullptr;
         QPushButton *boardBtn_ = nullptr;
         QPushButton *alightBtn_ = nullptr;

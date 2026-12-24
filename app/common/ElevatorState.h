@@ -19,6 +19,7 @@ struct ElevatorSnapshot {
     int maxCapacity = config::kDefaultMaxCapacity;
     bool available = true;
     bool emergencyRecallActive = false;
+    SchedulingAlgorithm activeAlgorithm = SchedulingAlgorithm::LOOK;
 
     int nextTargetFloor = 0;
     int pendingStopCount = 0;

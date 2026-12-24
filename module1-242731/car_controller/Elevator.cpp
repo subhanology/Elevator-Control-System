@@ -108,15 +108,24 @@ void Elevator::setAvailable(bool available) {
     }
 }
 
+void Elevator::setEmergencyStop(bool stopped) {
+    emergencyStopped_ = stopped;
+    setOutOfService(faultRestricted_);
+}
+
 void Elevator::setOutOfService(bool outOfService) {
-    if (outOfService) {
+    faultRestricted_ = outOfService;
+    if (faultRestricted_ || emergencyStopped_) {
         available_ = false;
         clearAllStops();
         currentDirection_ = Direction::NONE;
         if (doorStatus_ == DoorStatus::CLOSED) {
             state_ = ElevatorOperationalState::OUT_OF_SERVICE;
         }
-    } else if (!emergencyRecallActive_) {
+    } else if (emergencyRecallActive_) {
+        // Clearing the last restriction resumes a suspended recall.
+        triggerEmergencyRecall();
+    } else {
         available_ = true;
         if (doorStatus_ == DoorStatus::CLOSED) {
             state_ = ElevatorOperationalState::IDLE;
@@ -125,9 +134,15 @@ void Elevator::setOutOfService(bool outOfService) {
 }
 
 void Elevator::triggerEmergencyRecall() {
+    if (emergencyRecallActive_ && state_ != ElevatorOperationalState::OUT_OF_SERVICE) return;
     emergencyRecallActive_ = true;
     available_ = false;
     clearAllStops();
+    if (faultRestricted_ || emergencyStopped_) {
+        state_ = ElevatorOperationalState::OUT_OF_SERVICE;
+        currentDirection_ = Direction::NONE;
+        return;
+    }
 
     if (currentFloor_ == config::kMinFloor && doorStatus_ == DoorStatus::CLOSED) {
         currentDirection_ = Direction::NONE;
@@ -147,11 +162,11 @@ void Elevator::triggerEmergencyRecall() {
 
 void Elevator::clearEmergencyRecall() {
     emergencyRecallActive_ = false;
-    available_ = true;
+    available_ = !faultRestricted_ && !emergencyStopped_;
     clearAllStops();
     currentDirection_ = Direction::NONE;
     if (doorStatus_ == DoorStatus::CLOSED) {
-        state_ = ElevatorOperationalState::IDLE;
+        state_ = available_ ? ElevatorOperationalState::IDLE : ElevatorOperationalState::OUT_OF_SERVICE;
     }
 }
 
@@ -173,6 +188,11 @@ void Elevator::tick() {
 
     if (doorStatus_ == DoorStatus::CLOSING) {
         doorStatus_ = DoorStatus::CLOSED;
+        if (faultRestricted_ || emergencyStopped_) {
+            state_ = ElevatorOperationalState::OUT_OF_SERVICE;
+            currentDirection_ = Direction::NONE;
+            return;
+        }
         if (emergencyRecallActive_) {
             state_ = ElevatorOperationalState::EMERGENCY_RECALL;
             if (currentFloor_ == config::kMinFloor) {
@@ -185,8 +205,10 @@ void Elevator::tick() {
             currentDirection_ = Direction::NONE;
             return;
         } else {
-            state_ = ElevatorOperationalState::WAITING;
+            state_ = hasPendingStops() ? ElevatorOperationalState::WAITING : ElevatorOperationalState::IDLE;
+            if (!hasPendingStops()) currentDirection_ = Direction::NONE;
         }
+        return;
     }
 
     if (doorStatus_ != DoorStatus::CLOSED) {
@@ -281,6 +303,7 @@ ElevatorSnapshot Elevator::getSnapshot() const {
     snap.maxCapacity = maxCapacity_;
     snap.available = available_;
     snap.emergencyRecallActive = emergencyRecallActive_;
+    snap.activeAlgorithm = algorithm_;
 
     const auto nextOpt = selectNextTargetFloor();
     snap.nextTargetFloor = nextOpt.value_or(0);
@@ -346,7 +369,7 @@ void Elevator::completeCurrentFloorStop() {
             totalStopWaitTicks_ += (currentTick_ - stops_[currentFloor_].queuedAtTick);
         }
         stops_[currentFloor_] = StopEntry{};
-        ++completedTrips_;
+        if (!emergencyRecallActive_) ++completedTrips_;
     }
 }
 

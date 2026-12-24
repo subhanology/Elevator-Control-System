@@ -461,6 +461,7 @@ scheduler(void)
     int found = 0;
     struct proc *best = 0;
     uint64 best_pass = ~0ULL;
+    int best_pid = -1;
 
     // Select the runnable process with the smallest virtual pass.
     // Locks are acquired one at a time to remain safe on multiple CPUs.
@@ -470,6 +471,7 @@ scheduler(void)
           (best == 0 || p->stride_pass < best_pass)) {
         best = p;
         best_pass = p->stride_pass;
+        best_pid = p->pid;
       }
       release(&p->lock);
     }
@@ -478,7 +480,9 @@ scheduler(void)
       acquire(&best->lock);
 
       // Another CPU may have selected this process after our scan.
-      if (best->state == RUNNABLE) {
+      // The slot could have been reused or scheduled between locks.
+      if (best->state == RUNNABLE && best->pid == best_pid &&
+          best->stride_pass == best_pass) {
         uint64 stride = 1000000ULL / (uint)best->weight;
         if (stride == 0)
           stride = 1;

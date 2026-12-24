@@ -20,6 +20,7 @@ struct MaintenanceRecord {
     int severity = 1;
     bool restrictsElevator = false;
     bool resolved = false;
+    bool allocated = false;
     std::string technicianAssigned;
     std::string description;
     uint64_t createdAtMs = 0;
@@ -54,6 +55,7 @@ public:
     std::vector<MaintenanceRecord> getActiveFaults() const;
 
     // Resource management (Banker's Algorithm & Deadlock Detection)
+    void startJobPool();
     bool configureResourcePool(const ResourceVector& totalResources,
                                const std::vector<std::string>& taskLabels,
                                const std::vector<ResourceVector>& maxDemand,
@@ -82,6 +84,8 @@ private:
     std::array<bool, config::kElevatorCount> restricted_;
     std::vector<MaintenanceRecord> records_;
     BankerAlgorithm banker_;
+    bool liveJobs_ = false;
+    void scheduleLocked();
 };
 
 }  // namespace elevator::energy_maintenance

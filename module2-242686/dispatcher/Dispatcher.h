@@ -64,6 +64,8 @@ namespace elevator::dispatcher
 
         std::optional<HallRequest> dispatchNext(uint64_t explicitNowMs = 0);
         std::vector<HallRequest> dispatchAllAvailable(uint64_t explicitNowMs = 0);
+        bool assignmentReply(uint64_t id, char car, uint64_t attempt, bool accepted);
+        bool retryUnanswered(uint64_t now = 0);
         bool markRequestCompleted(uint64_t requestId);
 
         DispatcherStats getStatistics(uint64_t explicitNowMs = 0) const;
