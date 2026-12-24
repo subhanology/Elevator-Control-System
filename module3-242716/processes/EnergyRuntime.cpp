@@ -570,7 +570,16 @@ namespace elevator::energy_maintenance
                     const int index = recallIndex(event.elevatorId);
                     if (index >= 0) {
                         auto &watch = recallWatches[static_cast<std::size_t>(index)];
-                        if (event.emergencyRecallActive != 0) {
+                        if (event.durationMs == 0 && event.activityState == ElevatorOperationalState::OUT_OF_SERVICE) {
+                            if (!watch.failureReported) {
+                                maintenance.reportFault(event.elevatorId, FaultType::MOTOR_MALFUNCTION,
+                                    "Car worker exited; restart required", "WorkerMonitor");
+                                watch.failureReported = true;
+                                watch.active = false;
+                                publishFaultAlert(event.elevatorId, FaultType::MOTOR_MALFUNCTION);
+                                publishMaintenanceSnapshot();
+                            }
+                        } else if (event.emergencyRecallActive != 0) {
                             if (!watch.active) {
                                 watch.active = true;
                                 watch.failureReported = false;
@@ -596,7 +605,8 @@ namespace elevator::energy_maintenance
                     watch.currentFloor > config::kMinFloor &&
                     now - watch.lastProgress > std::chrono::seconds(3)) {
                     watch.failureReported = true;
-                    reportRecallFailure(config::kElevatorIds[i]);
+                    if (!maintenance.isElevatorRestricted(config::kElevatorIds[i]))
+                        reportRecallFailure(config::kElevatorIds[i]);
                 }
             }
             if (now >= nextSnapshotAt)

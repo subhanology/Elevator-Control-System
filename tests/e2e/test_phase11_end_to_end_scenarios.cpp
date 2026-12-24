@@ -184,7 +184,12 @@ static void scenarioEmergencyRecallAndCleanProcessShutdown() {
     assert(supervisor.allModulesRunning());
 
     assert(supervisor.submitHallCallViaFifo(6, Direction::UP, 4));
-    assert(supervisor.sendSignalToModule(ModuleId::CAR_CONTROLLER, SIGUSR1));
+    for (auto module : {ModuleId::DISPATCHER, ModuleId::CAR_CONTROLLER}) {
+        auto cmd = elevator::ipc::makeEnvelope(elevator::ipc::MessageType::EMERGENCY_RECALL,
+                                               ModuleId::SUPERVISOR, module);
+        cmd.payload.emergencyRecall.activate = 1;
+        assert(supervisor.sendCommandToModule(module, cmd));
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     assert(supervisor.allModulesRunning());
 
@@ -220,9 +225,13 @@ static void scenarioPersistenceRecoveryAndGuiIntegration(int argc, char* argv[])
         window.triggerCabinDestination('A', 7);
         window.triggerFaultSimulation('C', FaultType::MAINTENANCE_WARNING);
 
-        for (int i = 0; i < 15; ++i) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < deadline) {
             window.stepSimulationTick();
             app.processEvents();
+            const auto progress = window.currentDatabaseCounts();
+            if (progress.hallRequests == 1 && progress.cabinRequests == 1 &&
+                progress.maintenanceLogs == 1 && progress.elevatorTelemetry >= 3) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
 
