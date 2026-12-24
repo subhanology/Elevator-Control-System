@@ -35,3 +35,17 @@ The first command runs without Qt. The GUI requires a display such as WSLg. Run 
 The experiment inputs, units and limitations are in [METHODS.md](experiments/METHODS.md). Regenerate with `bash tools/reproduce-experiments.sh`. Run in a separate worktree to avoid modifying submitted graphs.
 
 The authoritative kernel submissions are the three X7 files and one X8 file in [submission-patches](xv6-riscv/submission-patches). Older root-level patches are historical. Do not apply submission diffs to this already integrated kernel. Run `bash tools/verify-xv6.sh` from a full clone, then follow [X9](xv6-riscv/submission-patches/X9_Build_Boot_Verification.md) to build, boot and capture actual output. The final report and lab demonstration remain separate deliverables.
+
+## Final verification and Qt Creator
+
+Run `bash tools/final-check.sh --source` in a full Linux clone. It checks that the build files list the same core sources, validates the experiment data, runs the Linux tests and applies each kernel submission in isolation. For the full lab run install CMake, Qt 6 development files, qmake6, SQLite development files and the xv6 dependencies in the X9 notes. Use `set -o pipefail` then `bash tools/final-check.sh --lab 2>&1 | tee "$HOME/elevator-lab.log"`. Keep the real log for the demonstration.
+
+Qt Creator can open ElevatorControlSystem.pro with a Qt 6 desktop kit. Build both targets and launch elevator_sim. The worker binary must be beside it. CMake remains the test build. For a separate qmake build run the following from the project root.
+
+```bash
+project="$PWD/ElevatorControlSystem.pro"
+mkdir -p "$HOME/elevator-qmake"
+cd "$HOME/elevator-qmake"
+qmake6 "$project" && make -j2
+./bin/elevator_sim
+```
