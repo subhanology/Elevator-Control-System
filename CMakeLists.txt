@@ -170,3 +170,19 @@ target_link_libraries(test_phase11_end_to_end_scenarios PRIVATE elevator_core)
 add_dependencies(test_phase11_end_to_end_scenarios elevator_module_proc)
 add_test(NAME Phase11EndToEndScenariosTests COMMAND test_phase11_end_to_end_scenarios)
 add_subdirectory(module1-242731/tests)
+
+# Live IPC tests use the worker executable in the top-level build directory.
+foreach(case_path IN ITEMS
+    module2-242686/tests/test_dispatch_cycle
+    module2-242686/tests/test_retry
+    module2-242686/tests/test_fifo_retry
+    module3-242716/tests/test_energy_audit
+    module3-242716/tests/test_jobs
+    module3-242716/tests/test_recall_fault)
+    get_filename_component(case_name "${case_path}" NAME)
+    add_executable(${case_name} "${case_path}.cpp")
+    target_link_libraries(${case_name} PRIVATE elevator_core)
+    add_dependencies(${case_name} elevator_module_proc)
+    add_test(NAME ${case_name} COMMAND ${case_name})
+    set_tests_properties(${case_name} PROPERTIES TIMEOUT 60)
+endforeach()
