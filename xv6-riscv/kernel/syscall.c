@@ -185,11 +185,11 @@ syscall(void)
     p->trapframe->a0 = retval;
 
     if (p->trace_enabled) {
-      printk("TRACE pid=%d syscall=%s number=%d return=%d\n",
-             p->pid, syscall_name(num), num, (int)retval);
+      printk("TRACE pid=%d syscall=%s number=%d return=%ld\n",
+             p->pid, syscall_name(num), num, (long)retval);
     }
   } else {
-    printk("%d %s: unknown sys call %d\\n", p->pid, p->name, num);
+    printk("%d %s: unknown sys call %d\n", p->pid, p->name, num);
     p->trapframe->a0 = -1;
   }
 }

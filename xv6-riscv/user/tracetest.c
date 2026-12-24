@@ -2,53 +2,36 @@
 #include "kernel/stat.h"
 #include "user/user.h"
 
+static void
+fail(void)
+{
+  settrace(0);
+  printf("FAIL: trace controls or inheritance test\\n");
+  exit(1);
+}
+
 int
 main(void)
 {
-  int status = -1;
-
-  printf("settrace syscall test\n");
-
-  if (settrace(-1) != -1 || settrace(2) != -1) {
-    printf("FAIL: invalid trace setting validation\n");
-    exit(1);
-  }
-  printf("PASS: invalid trace setting validation\n");
-
-  if (settrace(1) != 0) {
-    printf("FAIL: enable tracing\n");
-    exit(1);
-  }
-  printf("PASS: tracing enabled\n");
-
-  getpid();
-
-  int pid = fork();
-  if (pid < 0) {
-    printf("FAIL: fork\n");
-    exit(1);
-  }
-
-  if (pid == 0) {
-    getpid();
-    printf("PASS: child inherited tracing\n");
+  int parent = getpid(), status = -1;
+  if (settrace(-1) != -1 || settrace(2) != -1 || settrace(1) != 0)
+    fail();
+  if (getpid() != parent)
+    fail();
+  int child = fork();
+  if (child < 0)
+    fail();
+  if (child == 0) {
+    int self = getpid(); // Inherited trace must emit this call.
+    if (self == parent || settrace(0) != 0 || getpid() != self)
+      fail();
     exit(0);
   }
-
-  wait(&status);
-  if (status != 0) {
-    printf("FAIL: child test\n");
-    exit(1);
-  }
-
-  if (settrace(0) != 0) {
-    printf("FAIL: disable tracing\n");
-    exit(1);
-  }
-
-  printf("PASS: tracing disabled\n");
-  getpid();
-
-  printf("ALL TRACETEST CHECKS PASSED\n");
+  if (wait(&status) != child || status != 0 || getpid() != parent)
+    fail();
+  if (settrace(0) != 0 || getpid() != parent)
+    fail();
+  printf("TRACE_EXPECT parent=%d child=%d\\n", parent, child);
+  printf("ALL TRACETEST CHECKS PASSED\\n");
   exit(0);
 }
