@@ -59,6 +59,10 @@ sys_sbrk(void)
       return -1;
     if (addr + n > TRAPFRAME)
       return -1;
+    // Reserve address space only within the inherited page cap.
+    int limit = myproc()->memlimit;
+    if (limit > 0 && addr + n > (uint64)limit * PGSIZE)
+      return -1;
     myproc()->sz += n;
   }
   return addr;

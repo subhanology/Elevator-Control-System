@@ -1,103 +1,134 @@
-diff --git a/xv6-riscv/Makefile b/xv6-riscv/Makefile
-index bd3d1a5..c45924f 100644
---- a/xv6-riscv/Makefile
-+++ b/xv6-riscv/Makefile
-@@ -152,6 +152,7 @@ UPROGS=\
+diff --git a/Makefile b/Makefile
+index a26f3db..3d4196a 100644
+--- a/Makefile
++++ b/Makefile
+@@ -151,6 +151,7 @@ UPROGS=\
+ 	$U/_forphan\
  	$U/_dorphan\
  	$U/_sync\
- 	$U/_weighttest\
 +	$U/_memtest\
  
  fs.img: mkfs/mkfs README $(UPROGS)
  	mkfs/mkfs fs.img README $(UPROGS)
-diff --git a/xv6-riscv/kernel/proc.c b/xv6-riscv/kernel/proc.c
-index bffe131..07c9d97 100644
---- a/xv6-riscv/kernel/proc.c
-+++ b/xv6-riscv/kernel/proc.c
+diff --git a/kernel/exec.c b/kernel/exec.c
+index 8c9673f..87096df 100644
+--- a/kernel/exec.c
++++ b/kernel/exec.c
+@@ -66,6 +66,8 @@ kexec(char *path, char **argv)
+       goto bad;
+     if (ph.vaddr + ph.memsz < ph.vaddr)
+       goto bad;
++    if (p->memlimit > 0 && ph.vaddr + ph.memsz > (uint64)p->memlimit * PGSIZE)
++      goto bad;
+     if (ph.vaddr % PGSIZE != 0)
+       goto bad;
+     uint64 sz1;
+@@ -87,6 +89,8 @@ kexec(char *path, char **argv)
+   // Make the first inaccessible as a stack guard.
+   // Use the rest as the user stack.
+   sz = PGROUNDUP(sz);
++  if (p->memlimit > 0 && sz / PGSIZE + USERSTACK + 1 > (uint64)p->memlimit)
++    goto bad;
+   uint64 sz1;
+   if ((sz1 = uvmalloc(pagetable, sz, sz + (USERSTACK + 1) * PGSIZE, PTE_W)) ==
+       0)
+diff --git a/kernel/proc.c b/kernel/proc.c
+index 31f23a3..3438998 100644
+--- a/kernel/proc.c
++++ b/kernel/proc.c
 @@ -123,6 +123,7 @@ allocproc(void)
  
  found:
    p->pid = allocpid();
 +  p->memlimit = 0;
    p->state = USED;
-   p->weight = 10;
-   p->stride_pass = 0;
-@@ -165,6 +166,7 @@ freeproc(struct proc *p)
+ 
+   // Allocate a trapframe page.
+@@ -163,6 +164,7 @@ freeproc(struct proc *p)
    p->pagetable = 0;
    p->sz = 0;
    p->pid = 0;
 +  p->memlimit = 0;
-   p->weight = 10;
-   p->stride_pass = 0;
    p->name[0] = 0;
-@@ -243,6 +245,9 @@ growproc(int n)
+   p->chan = 0;
+   p->killed = 0;
+@@ -239,6 +241,8 @@ growproc(int n)
    struct proc *p = myproc();
  
    sz = p->sz;
-+
-+  if (n > 0 && p->memlimit > 0 && PGROUNDUP((uint64)sz + n) / PGSIZE > (uint)p->memlimit)
++  if (n > 0 && p->memlimit > 0 && PGROUNDUP(sz+n)/PGSIZE > (uint)p->memlimit)
 +    return -1;
    if (n > 0) {
      if (sz + n > TRAPFRAME) {
        return -1;
-@@ -278,6 +283,7 @@ kfork(void)
+@@ -274,6 +278,7 @@ kfork(void)
      return -1;
    }
    np->sz = p->sz;
 +  np->memlimit = p->memlimit;
  
-   // A child inherits its parent's scheduling weight.
-   np->weight = p->weight;
-diff --git a/xv6-riscv/kernel/proc.h b/xv6-riscv/kernel/proc.h
-index c13b5a9..f2a9f91 100644
---- a/xv6-riscv/kernel/proc.h
-+++ b/xv6-riscv/kernel/proc.h
+   // copy saved user registers.
+   *(np->trapframe) = *(p->trapframe);
+diff --git a/kernel/proc.h b/kernel/proc.h
+index 5603697..478e478 100644
+--- a/kernel/proc.h
++++ b/kernel/proc.h
 @@ -88,6 +88,7 @@ struct proc {
    int killed;           // If non-zero, have been killed
    int xstate;           // Exit status to be returned to parent's wait
    int pid;              // Process ID
 +  int memlimit;
-   int weight;           // CPU scheduling weight (1-100)
-   uint64 stride_pass;   // Virtual runtime for stride scheduling
  
-diff --git a/xv6-riscv/kernel/syscall.c b/xv6-riscv/kernel/syscall.c
-index 504562b..b199bbf 100644
---- a/xv6-riscv/kernel/syscall.c
-+++ b/xv6-riscv/kernel/syscall.c
-@@ -104,6 +104,7 @@ extern uint64 sys_mkdir(void);
+   // wait_lock must be held when using this:
+   struct proc *parent; // Parent process
+diff --git a/kernel/syscall.c b/kernel/syscall.c
+index 1800f20..3451b44 100644
+--- a/kernel/syscall.c
++++ b/kernel/syscall.c
+@@ -103,6 +103,7 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
  extern uint64 sys_close(void);
  extern uint64 sys_sync(void);
- extern uint64 sys_setprocweight(void);
 +extern uint64 sys_setmemlimit(void);
  
  // An array mapping syscall numbers from syscall.h
  // to the function that handles the system call.
-@@ -132,6 +133,7 @@ static uint64 (*syscalls[])(void) = {
+@@ -130,6 +131,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_mkdir]   = sys_mkdir,
    [SYS_close]   = sys_close,
    [SYS_sync]    = sys_sync,
-   [SYS_setprocweight] = sys_setprocweight,
 +  [SYS_setmemlimit] = sys_setmemlimit,
    // clang-format on
  };
  
-diff --git a/xv6-riscv/kernel/syscall.h b/xv6-riscv/kernel/syscall.h
-index 2902821..83de8c7 100644
---- a/xv6-riscv/kernel/syscall.h
-+++ b/xv6-riscv/kernel/syscall.h
-@@ -22,3 +22,4 @@
+diff --git a/kernel/syscall.h b/kernel/syscall.h
+index 5a4a39f..92be1f0 100644
+--- a/kernel/syscall.h
++++ b/kernel/syscall.h
+@@ -21,3 +21,4 @@
+ #define SYS_mkdir  20
  #define SYS_close  21
  #define SYS_sync   22
- #define SYS_setprocweight 23
 +#define SYS_setmemlimit 24
-diff --git a/xv6-riscv/kernel/sysproc.c b/xv6-riscv/kernel/sysproc.c
-index 70ec398..5ea9fa4 100644
---- a/xv6-riscv/kernel/sysproc.c
-+++ b/xv6-riscv/kernel/sysproc.c
-@@ -129,3 +129,27 @@ sys_setprocweight(void)
- 
-   return 0;
+diff --git a/kernel/sysproc.c b/kernel/sysproc.c
+index cd25557..776426b 100644
+--- a/kernel/sysproc.c
++++ b/kernel/sysproc.c
+@@ -59,6 +59,10 @@ sys_sbrk(void)
+       return -1;
+     if (addr + n > TRAPFRAME)
+       return -1;
++    // Reserve address space only within the inherited page cap.
++    int limit = myproc()->memlimit;
++    if (limit > 0 && addr + n > (uint64)limit * PGSIZE)
++      return -1;
+     myproc()->sz += n;
+   }
+   return addr;
+@@ -110,3 +114,26 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
  }
-+
 +
 +// Set the maximum allowed process memory in pages.
 +uint64
@@ -121,33 +152,12 @@ index 70ec398..5ea9fa4 100644
 +  release(&p->lock);
 +  return 0;
 +}
-diff --git a/xv6-riscv/user/user.h b/xv6-riscv/user/user.h
-index ead4325..543774b 100644
---- a/xv6-riscv/user/user.h
-+++ b/xv6-riscv/user/user.h
-@@ -26,6 +26,7 @@ int pause(int);
- int uptime(void);
- int sync(void);
- int setprocweight(int);
-+int setmemlimit(int);
- 
- // ulib.c
- int stat(const char *, struct stat *);
-diff --git a/xv6-riscv/user/usys.pl b/xv6-riscv/user/usys.pl
-index 572dbf4..53fa208 100644
---- a/xv6-riscv/user/usys.pl
-+++ b/xv6-riscv/user/usys.pl
-@@ -44,3 +44,4 @@ entry("pause");
- entry("uptime");
- entry("sync");
- entry("setprocweight");
-+entry("setmemlimit");
-diff --git a/xv6-riscv/user/memtest.c b/xv6-riscv/user/memtest.c
-new file mode 100755
-index 0000000..bc430e2
+diff --git a/user/memtest.c b/user/memtest.c
+new file mode 100644
+index 0000000..896d58e
 --- /dev/null
-+++ b/xv6-riscv/user/memtest.c
-@@ -0,0 +1,64 @@
++++ b/user/memtest.c
+@@ -0,0 +1,77 @@
 +#include "kernel/types.h"
 +#include "kernel/stat.h"
 +#include "user/user.h"
@@ -187,6 +197,19 @@ index 0000000..bc430e2
 +  }
 +  printf("PASS: memory limit enforced\n");
 +
++  char *top = sbrk(0);
++  if (sbrklazy(PAGE_SIZE) != SBRK_ERROR || sbrk(0) != top ||
++      setmemlimit(current_pages) != -1) {
++    printf("FAIL: lazy cap or invalid shrink\\n");
++    exit(1);
++  }
++  if (sbrk(-PAGE_SIZE) == SBRK_ERROR) exit(1);
++  volatile char *lazy = sbrklazy(PAGE_SIZE);
++  if (lazy == SBRK_ERROR) exit(1);
++  lazy[PAGE_SIZE-1] = 42;
++  if (lazy[PAGE_SIZE-1] != 42 || sbrklazy(PAGE_SIZE) != SBRK_ERROR) exit(1);
++  printf("PASS: lazy growth, first touch and limit enforcement\\n");
++
 +  int pid = fork();
 +  if (pid < 0) {
 +    printf("FAIL: fork\n");
@@ -194,7 +217,7 @@ index 0000000..bc430e2
 +  }
 +
 +  if (pid == 0) {
-+    if (sbrk(PAGE_SIZE) == (char*)-1) {
++    if (sbrk(PAGE_SIZE) == SBRK_ERROR && sbrklazy(PAGE_SIZE) == SBRK_ERROR) {
 +      printf("PASS: child inherited memory limit\n");
 +      exit(0);
 +    }
@@ -212,3 +235,24 @@ index 0000000..bc430e2
 +  printf("ALL MEMTEST CHECKS PASSED\n");
 +  exit(0);
 +}
+diff --git a/user/user.h b/user/user.h
+index 29aad59..4867255 100644
+--- a/user/user.h
++++ b/user/user.h
+@@ -25,6 +25,7 @@ char *sys_sbrk(int, int);
+ int pause(int);
+ int uptime(void);
+ int sync(void);
++int setmemlimit(int);
+ 
+ // ulib.c
+ int stat(const char *, struct stat *);
+diff --git a/user/usys.pl b/user/usys.pl
+index 4d054e8..f944338 100644
+--- a/user/usys.pl
++++ b/user/usys.pl
+@@ -43,3 +43,4 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++entry("setmemlimit");
